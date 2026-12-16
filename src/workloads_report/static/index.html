@@ -158,12 +158,13 @@
     <div class="col-12">
       <div class="card h-100">
         <div class="card-header py-2 d-flex align-items-baseline gap-2 flex-wrap">
-          <span class="fw-semibold">Allocated now, per user</span>
-          <span class="small text-body-secondary" id="alloc-label">running workloads, whatever their start date</span>
+          <span class="fw-semibold">Requested vCPU and memory, per user</span>
+          <span class="small text-body-secondary" id="requested-label"></span>
         </div>
         <div class="card-body">
-          <div class="chart-box chart-box-tall" id="alloc-box"><canvas id="chart-alloc" aria-label="vCPU and memory allocated now per user, stacked" role="img"></canvas></div>
+          <div class="chart-box chart-box-tall" id="requested-box"><canvas id="chart-requested" aria-label="vCPU and memory requested per user, stacked" role="img"></canvas></div>
         </div>
+        <div class="card-footer small text-body-secondary py-1" id="alloc-label">Running now: …</div>
       </div>
     </div>
     <div class="col-12 col-md-6 col-xl-3">

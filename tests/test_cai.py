@@ -122,6 +122,10 @@ def test_summary_aggregates_and_caches(api):
     assert {x["name"]: x["count"] for x in s["by_status"]} == {"stopped": 5, "failed": 1, "running": 1}
     assert s["top_users"][0] == {"name": "ana", "count": 6}
     assert s["oom_killed"] == 1 and s["gpu_hours"] == 0.5
+    # requested vCPU and GiB summed per user (not per hour), largest first
+    assert s["requested_by_user"] == [{"name": "ana", "cpu": 12.0, "memory": 24.0, "workloads": 6},
+                                      {"name": "bo", "cpu": 4.0, "memory": 8.0, "workloads": 1}]
+    assert s["users"] == 2
     assert sum(p["count"] for p in s["timeline"]["points"]) == 7
     n = len(api.requests)
     c.summary(UsageFilters(None, None, None))

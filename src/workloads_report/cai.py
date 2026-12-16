@@ -46,6 +46,7 @@ OPTIONS_TTL = 600.0
 REFRESH_MIN_INTERVAL = 30.0  # a refresh refetches everything (~50 API calls): at most one per 30 s
 TOP_N = 10
 TOP_ALLOC_USERS = 15
+TOP_REQUESTED_USERS = 40  # bars in the requested-per-user chart
 LIST_PAGE_SIZE = 100  # projects, runtimes, applications, jobs
 PROJECT_THREADS = 8
 V1_PAGE_SIZE = 1000  # API v1 lists (dashboards) page by limit/offset
@@ -249,6 +250,18 @@ def summarize(f: UsageFilters, records: list[dict[str, Any]], total: int, now: d
                     if v > 0]
         return ranked(cpu), ranked(mem)
 
+    def requested_by_user() -> list[dict[str, Any]]:
+        """vCPU and memory GiB requested by each user's workloads (summed, not per hour), largest first."""
+        per: dict[str, dict[str, float]] = {}
+        for r in records:
+            u = per.setdefault(r.get("creator") or "(none)", {"cpu": 0.0, "memory": 0.0, "workloads": 0})
+            u["cpu"] += _num(r.get("cpu"))
+            u["memory"] += _num(r.get("memory"))
+            u["workloads"] += 1
+        ranked = sorted(per.items(), key=lambda kv: (-(kv[1]["cpu"] + kv[1]["memory"]), kv[0]))
+        return [{"name": k, "cpu": round(v["cpu"], 2), "memory": round(v["memory"], 2), "workloads": int(v["workloads"])}
+                for k, v in ranked[:TOP_REQUESTED_USERS]]
+
     # an application is known by its name within its project (names repeat across projects)
     cpu_by_app, mem_by_app = hours_by(
         lambda r: f"{r.get('name') or '(unnamed)'} · {r.get('project_name') or '(no project)'}", "application")
@@ -264,6 +277,8 @@ def summarize(f: UsageFilters, records: list[dict[str, Any]], total: int, now: d
         "by_type": top("workload_type", None),
         "top_users": top("creator"),
         "top_projects": top("project_name"),
+        "requested_by_user": requested_by_user(),
+        "users": len({r.get("creator") or "(none)" for r in records}),
         "cpu_hours": round(cpu_h, 1),
         "memory_gb_hours": round(mem_h, 1),
         "gpu_hours": round(gpu_h, 1),

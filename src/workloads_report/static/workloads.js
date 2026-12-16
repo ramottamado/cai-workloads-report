@@ -79,7 +79,7 @@ async function loadAllocated() {
   try {
     renderAllocated(await getJson("api/workloads/allocated?" + state.filters));
   } catch (e) {
-    $("alloc-label").textContent = "could not load: " + e.message;
+    $("alloc-label").textContent = "Running now: could not load: " + e.message;
   }
 }
 
@@ -253,6 +253,7 @@ function renderSummary(s) {
   doughnutChart("chart-mem-app", "legend-mem-app", s.memory_hours_by_app, rankHex);
   doughnutChart("chart-cpu-project", "legend-cpu-project", s.cpu_hours_by_project, rankHex);
   doughnutChart("chart-mem-project", "legend-mem-project", s.memory_hours_by_project, rankHex);
+  requestedChart(s);
   barChart("chart-users", s.top_users.map((x) => x.name), s.top_users.map((x) => x.count), true, "Workloads");
   barChart("chart-projects", s.top_projects.map((x) => x.name), s.top_projects.map((x) => x.count), true, "Workloads");
 }
@@ -274,27 +275,31 @@ function renderStatusTable(byStatus) {
 }
 
 function renderAllocated(a) {
-  $("alloc-label").textContent = `${a.running.toLocaleString()} running workloads hold ${fmtNum(a.cpu, 2)} vCPU and ` +
-    `${fmtNum(a.memory, 2)} GiB across ${a.users} users` + (a.by_user.length < a.users ? ` (top ${a.by_user.length} shown)` : "");
-  allocChart(a);
+  $("alloc-label").textContent = `Running now (whatever the month): ${a.running.toLocaleString()} workloads hold ` +
+    `${fmtNum(a.cpu, 2)} vCPU and ${fmtNum(a.memory, 2)} GiB across ${a.users.toLocaleString()} users.`;
 }
 
-// one stacked bar per user, vCPU below and memory GiB above, each amount written in its segment
-// (the user's choice, 2026-12-16). The two units share one axis, so a bar's height is vCPU + GiB,
-// mostly memory; the labels and the tooltip carry the real amounts.
-function allocChart(a) {
-  const users = [...a.by_user].sort((x, y) => (y.cpu + y.memory) - (x.cpu + x.memory) || x.name.localeCompare(y.name));
+// vCPU and memory GiB requested by every workload matching the filters, summed per user: one stacked
+// bar per user, vCPU below and memory above, each amount written in its segment (the user's choice,
+// 2026-12-16). The two units share one axis, so a bar's height is vCPU + GiB, mostly memory; the
+// labels and the tooltip carry the real amounts. Bars keep the reference's spacing (about 44 px a
+// user) instead of spreading a few users across the whole card.
+function requestedChart(s) {
+  const users = s.requested_by_user; // largest first
+  const shown = users.length < s.users ? ` (top ${users.length} of ${s.users.toLocaleString()} users)` : "";
+  $("requested-label").textContent = `every workload ${filterScope()}, by what it asked for${shown}`;
+  $("requested-box").style.maxWidth = 90 + Math.max(users.length, 4) * 44 + "px";
   const series = [
     { label: "vCPU", key: "cpu", unit: "vCPU", color: CATEGORICAL[0], ink: "#ffffff" },
     { label: "Memory (GiB)", key: "memory", unit: "GiB", color: CATEGORICAL[1], ink: "#1a1a1a" },
   ];
-  drawChart("chart-alloc", {
+  drawChart("chart-requested", {
     type: "bar",
     data: {
       labels: users.map((u) => u.name),
       datasets: series.map((s) => ({
         label: s.label, data: users.map((u) => u[s.key]), backgroundColor: s.color,
-        borderColor: "#ffffff", borderWidth: { top: 1 }, maxBarThickness: 56, categoryPercentage: 0.8, barPercentage: 0.9,
+        borderColor: "#ffffff", borderWidth: { top: 1 }, maxBarThickness: 32, categoryPercentage: 0.9, barPercentage: 0.8,
       })),
     },
     options: {
@@ -307,7 +312,7 @@ function allocChart(a) {
           callbacks: {
             title: (items) => {
               const u = users[items[0].dataIndex];
-              return `${u.name} · ${u.workloads.toLocaleString()} running workload${u.workloads === 1 ? "" : "s"}`;
+              return `${u.name} · ${u.workloads.toLocaleString()} workload${u.workloads === 1 ? "" : "s"}`;
             },
             label: (item) => ` ${series[item.datasetIndex].label}: ${fmtNum(item.raw, 2)}`,
           },
@@ -316,7 +321,7 @@ function allocChart(a) {
       scales: {
         x: { stacked: true, grid: { display: false }, ticks: { autoSkip: false, maxRotation: 45 } },
         y: { stacked: true, beginAtZero: true, grid: { color: "rgba(0,0,0,.08)" },
-             title: { display: true, text: "vCPU and memory GiB" } },
+             title: { display: true, text: "vCPU and memory GiB requested" } },
       },
     },
     plugins: [segmentLabels(series)],
