@@ -1,0 +1,13 @@
+#!/bin/sh
+# Checks run before every commit. Enable once per clone: git config core.hooksPath .githooks
+# Skip in an emergency with: git commit --no-verify
+set -e
+cd "$(git rev-parse --show-toplevel)"
+uv=$(command -v uv || echo "$HOME/.local/bin/uv")
+
+echo "pre-commit: uv lock --check"
+"$uv" lock --check --quiet
+echo "pre-commit: pyright"
+"$uv" run --quiet pyright
+echo "pre-commit: pytest"
+"$uv" run --quiet pytest -q

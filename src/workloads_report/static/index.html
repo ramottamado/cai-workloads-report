@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workloads report</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="static/vendor/bootstrap.min.css">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body class="bg-body-tertiary">
+<nav class="navbar navbar-expand bg-body border-bottom px-3 py-1">
+  <a class="navbar-brand fs-6 fw-semibold mb-0 me-3" href="./">Workloads report</a>
+  <span class="small text-body-secondary text-truncate me-auto">CAI usage API</span>
+  <span class="small text-body-secondary me-2" id="fetched-at" title="The app caches CAI's answers: up to 1 minute for totals and charts, 10 minutes for languages and projects"></span>
+  <button type="button" class="btn btn-outline-secondary btn-sm me-3" id="refresh" title="Fetch fresh data from CAI (at most once every 30 s)">
+    <span class="spinner-border spinner-border-sm me-1" id="refresh-spin" role="status" hidden></span>Refresh data</button>
+  <span class="small text-body-secondary" id="whoami"></span>
+</nav>
+
+<main class="container-fluid py-3">
+  <div id="nokey" class="alert alert-warning py-2" role="alert" hidden>
+    This report needs a CAI API key: set <code>CAI_API_KEY</code> on this application to an MLAdmin's API v2 key,
+    then restart it.
+  </div>
+
+  <form id="filters" class="card mb-3" autocomplete="off">
+    <div class="card-body py-2">
+      <div class="row g-2 align-items-end">
+        <div class="col-6 col-md-3 col-xl">
+          <label class="form-label small mb-0" for="f-type">Type</label>
+          <select id="f-type" name="type" class="form-select form-select-sm">
+            <option value="all" selected>All types</option><option value="session">session</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-3 col-xl">
+          <label class="form-label small mb-0" for="f-status">Status</label>
+          <select id="f-status" name="status" class="form-select form-select-sm"><option value="">Any status</option></select>
+        </div>
+        <div class="col-6 col-md-3 col-xl">
+          <label class="form-label small mb-0" for="f-user">Username</label>
+          <input id="f-user" name="user" type="search" class="form-control form-control-sm" placeholder="exact match" title="Exact username, case-sensitive (as the CAI usage API stores it)">
+        </div>
+        <div class="col-6 col-md-3 col-xl">
+          <label class="form-label small mb-0" for="f-project">Project</label>
+          <input id="f-project" name="project" type="search" class="form-control form-control-sm" placeholder="contains...">
+        </div>
+        <div class="col-6 col-md-3 col-xl">
+          <label class="form-label small mb-0" for="f-name">Name</label>
+          <input id="f-name" name="name" type="search" class="form-control form-control-sm" placeholder="contains..." title="Workload or project name contains">
+        </div>
+        <div class="col-6 col-md-3 col-xl-2">
+          <label class="form-label small mb-0" for="f-month">Month (UTC)</label>
+          <select id="f-month" name="month" class="form-select form-select-sm"><option value="">All months</option></select>
+        </div>
+        <div class="col-6 col-md-3 col-xl-auto d-flex gap-2">
+          <button type="submit" class="btn btn-primary btn-sm flex-fill">Apply</button>
+          <button type="button" id="reset" class="btn btn-outline-secondary btn-sm flex-fill">Reset</button>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <div id="error" class="alert alert-danger py-2" role="alert" hidden></div>
+
+  <section class="row g-3 mb-3" aria-label="Totals">
+    <div class="col-6 col-md-4 col-xl"><div class="card h-100"><div class="card-body py-2">
+      <div class="small text-body-secondary">Workloads</div><div class="fs-4 fw-semibold json-num" id="k-total">–</div>
+    </div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="card h-100"><div class="card-body py-2">
+      <div class="small text-body-secondary" title="vCPU × hours run">CPU-hours</div><div class="fs-4 fw-semibold json-num" id="k-cpu">–</div>
+    </div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="card h-100"><div class="card-body py-2">
+      <div class="small text-body-secondary" title="GiB × hours run">Memory GiB-hours</div><div class="fs-4 fw-semibold json-num" id="k-mem">–</div>
+    </div></div></div>
+    <div class="col-6 col-md-6 col-xl"><div class="card h-100"><div class="card-body py-2">
+      <div class="small text-body-secondary" title="GPUs × hours run">GPU-hours</div><div class="fs-4 fw-semibold json-num" id="k-gpu">–</div>
+    </div></div></div>
+    <div class="col-12 col-md-6 col-xl"><div class="card h-100"><div class="card-body py-2">
+      <div class="small text-body-secondary">Killed for running out of memory</div><div class="fs-4 fw-semibold json-num" id="k-oom">–</div>
+    </div></div></div>
+  </section>
+  <div id="truncated" class="alert alert-info py-1 small" hidden></div>
+
+  <section class="row g-3 mb-3" aria-label="Status, languages and projects">
+    <div class="col-12 col-md-6 col-xl-4">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Status</div>
+        <div class="card-body p-0 table-scroll">
+          <table class="table table-sm table-hover mb-0 small">
+            <thead><tr><th class="ps-3">Status</th><th class="text-end pe-3">Workloads</th></tr></thead>
+            <tbody id="status-table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-4">
+      <div class="card h-100">
+        <div class="card-header py-2"><span class="fw-semibold">Language</span>
+          <span class="small text-body-secondary" id="language-source">all projects</span></div>
+        <div class="card-body p-0 table-scroll">
+          <table class="table table-sm table-hover mb-0 small">
+            <thead><tr><th class="ps-3">Language</th><th class="text-end pe-3">Projects</th></tr></thead>
+            <tbody id="language-table"><tr><td colspan="2" class="text-center text-body-secondary py-3">Loading…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="card-footer small text-body-secondary py-1" id="language-note"></div>
+      </div>
+    </div>
+    <div class="col-12 col-xl-4">
+      <div class="card h-100">
+        <div class="card-body d-flex flex-column align-items-center justify-content-center text-center">
+          <div class="fs-5 text-body-secondary"># of projects</div>
+          <div class="hero-number json-num" id="k-projects">…</div>
+          <div class="small text-body-secondary" id="k-projects-note"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="row g-3 mb-3" aria-label="Charts">
+    <div class="col-12 col-xl-6">
+      <div class="card h-100">
+        <div class="card-header py-2 d-flex align-items-center gap-2 flex-wrap">
+          <span class="fw-semibold" id="timeline-title">Workloads per month</span>
+          <span class="small text-body-secondary" id="range-label"></span>
+          <button type="button" class="btn btn-link btn-sm p-0" id="all-months" hidden>&lsaquo; All months</button>
+          <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Measure">
+            <input type="radio" class="btn-check" name="measure" id="m-count" value="count" checked>
+            <label class="btn btn-outline-secondary" for="m-count">Workloads</label>
+            <input type="radio" class="btn-check" name="measure" id="m-cpu" value="cpu_hours">
+            <label class="btn btn-outline-secondary" for="m-cpu">vCPU-hours</label>
+            <input type="radio" class="btn-check" name="measure" id="m-mem" value="memory_gb_hours">
+            <label class="btn btn-outline-secondary" for="m-mem">Memory GiB-hours</label>
+          </div>
+        </div>
+        <div class="card-body"><div class="chart-box"><canvas id="chart-days" aria-label="Workloads and usage over time" role="img"></canvas></div>
+          <div class="small text-body-secondary mt-1" id="drill-hint">Click a month to see its days.</div></div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">By status</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-status" aria-label="Workloads by status" role="img"></canvas></div>
+          <ul id="legend-status" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">By type</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-type" aria-label="Workloads by type" role="img"></canvas></div>
+          <ul id="legend-type" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12">
+      <div class="card h-100">
+        <div class="card-header py-2 d-flex align-items-baseline gap-2 flex-wrap">
+          <span class="fw-semibold">Allocated now, per user</span>
+          <span class="small text-body-secondary" id="alloc-label">running workloads, whatever their start date</span>
+        </div>
+        <div class="card-body">
+          <div class="row g-3">
+            <div class="col-12 col-lg-6"><div class="small fw-semibold mb-1">vCPU</div>
+              <div class="chart-box chart-box-tall"><canvas id="chart-alloc-cpu" aria-label="vCPU allocated now per user" role="img"></canvas></div></div>
+            <div class="col-12 col-lg-6"><div class="small fw-semibold mb-1">Memory (GiB)</div>
+              <div class="chart-box chart-box-tall"><canvas id="chart-alloc-mem" aria-label="Memory allocated now per user" role="img"></canvas></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">CPU-hours per application</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-cpu-app" aria-label="CPU-hours per application" role="img"></canvas></div>
+          <ul id="legend-cpu-app" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Memory GiB-hours per application</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-mem-app" aria-label="Memory GiB-hours per application" role="img"></canvas></div>
+          <ul id="legend-mem-app" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">CPU-hours per project</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-cpu-project" aria-label="CPU-hours per project" role="img"></canvas></div>
+          <ul id="legend-cpu-project" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Memory GiB-hours per project</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-mem-project" aria-label="Memory GiB-hours per project" role="img"></canvas></div>
+          <ul id="legend-mem-project" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Top users</div>
+        <div class="card-body"><div class="chart-box"><canvas id="chart-users" aria-label="Top users" role="img"></canvas></div></div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Top projects</div>
+        <div class="card-body"><div class="chart-box"><canvas id="chart-projects" aria-label="Top projects" role="img"></canvas></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Workloads">
+    <div class="card-header py-2 d-flex align-items-center gap-2 flex-wrap">
+      <span class="fw-semibold">Workloads</span>
+      <span class="small text-body-secondary" id="page-info"></span>
+      <span class="spinner-border spinner-border-sm text-secondary" id="loading" role="status" hidden></span>
+      <div class="ms-auto d-flex align-items-center gap-2">
+        <label class="small text-body-secondary" for="size">Rows</label>
+        <select id="size" class="form-select form-select-sm w-auto">
+          <option>25</option><option selected>50</option><option>100</option><option>200</option>
+        </select>
+        <div class="btn-group btn-group-sm">
+          <button type="button" class="btn btn-outline-secondary" id="prev">&lsaquo; Newer</button>
+          <button type="button" class="btn btn-outline-secondary" id="next">Older &rsaquo;</button>
+        </div>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover align-top mb-0 data-table">
+        <thead class="table-light">
+          <tr><th>Started (UTC)</th><th>Name</th><th>Type</th><th>Status</th><th>User</th><th>Project</th>
+            <th class="text-end">vCPU</th><th class="text-end">Mem GiB</th><th class="text-end">GPU</th>
+            <th class="text-end">Duration</th><th>Details</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="static/vendor/chart.umd.min.js"></script>
+<script src="static/common.js"></script>
+<script src="static/workloads.js"></script>
+</body>
+</html>

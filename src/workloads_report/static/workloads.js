@@ -1,0 +1,331 @@
+// Workloads report: sessions, jobs, applications and models from the CAI usage API (/api/v2/usage,
+// through this app's api/workloads*).
+// Paging is by cursor: the API gives a token for the next page, so the page keeps a stack of
+// tokens to go back. Shared helpers are in common.js.
+"use strict";
+
+const FILTER_KEYS = ["month", "type", "status", "user", "project", "name"]; // no date range: month or all time
+const DEFAULT_TYPE = "all"; // every workload type
+const state = { size: 50, tokens: [null], index: 0, filters: new URLSearchParams(), measure: "count", summary: null };
+const MEASURES = { count: "Workloads", cpu_hours: "vCPU-hours", memory_gb_hours: "Memory GiB-hours" };
+
+// colour follows the entity, never its rank: fixed slots for known values, a stable hash otherwise
+function hashSlot(name, from) {
+  let h = 0;
+  for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return CATEGORICAL[from + (h % (CATEGORICAL.length - from))];
+}
+const TYPE_SLOTS = { session: 0, job: 1, application: 2, model: 3 };
+function typeHex(name) {
+  const slot = TYPE_SLOTS[String(name).toLowerCase()];
+  return slot === undefined ? hashSlot(name, 4) : CATEGORICAL[slot];
+}
+function statusKind(name) {
+  const s = String(name).toLowerCase();
+  if (/timed?out/.test(s)) return "serious";
+  if (/fail|error|kill|crash|oom/.test(s)) return "critical";
+  if (/succeed|success|complete|finish/.test(s)) return "good";
+  if (/start|schedul|pend|queue|stopping|init|creat/.test(s)) return "warning";
+  if (/running|deployed/.test(s)) return "running";
+  if (/stop/.test(s)) return "neutral";
+  return "other";
+}
+function statusHex(name) {
+  const k = statusKind(name);
+  if (k === "running") return SERIES;
+  return STATUS_HEX[k] ?? hashSlot(name, 1);
+}
+// pies of many changing names (applications, projects): slots by size, so the 5 slices are always distinct
+const rankHex = (name, i) => CATEGORICAL[i % CATEGORICAL.length];
+const STATUS_BADGE = { critical: "text-bg-danger", serious: "text-bg-warning", good: "text-bg-success", warning: "text-bg-warning",
+  running: "text-bg-primary", neutral: "text-bg-secondary", other: "text-bg-light border" };
+
+function fmtDuration(sec) {
+  if (sec === null || sec === undefined) return "—";
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+function fmtNum(v, digits = 1) {
+  return typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—";
+}
+function fmtTime(iso) {
+  return typeof iso === "string" ? iso.replace("T", " ").replace(/(\.\d+)?Z$/, "") : "—";
+}
+
+// ---- filters <-> URL ---------------------------------------------------------------------------
+function syncUrl() {
+  const p = new URLSearchParams(state.filters);
+  if (p.get("type") === DEFAULT_TYPE) p.delete("type");
+  if (state.size !== 50) p.set("size", state.size);
+  replaceUrl(p);
+}
+
+function writeSessionForm(p) {
+  writeForm(p, FILTER_KEYS);
+  if (!p.get("type")) $("f-type").value = DEFAULT_TYPE;
+}
+
+// ---- data --------------------------------------------------------------------------------------
+async function loadAll() {
+  showError("");
+  state.filters = readForm(FILTER_KEYS);
+  state.tokens = [null];
+  state.index = 0;
+  syncUrl();
+  await Promise.all([loadSummary(), loadPage(), loadAllocated()]);
+}
+
+async function loadAllocated() {
+  try {
+    renderAllocated(await getJson("api/workloads/allocated?" + state.filters));
+  } catch (e) {
+    $("alloc-label").textContent = "could not load: " + e.message;
+  }
+}
+
+async function loadProjects() {
+  try {
+    renderProjects(await getJson("api/workloads/projects"));
+  } catch (e) {
+    $("k-projects").textContent = "–";
+    const tbody = $("language-table");
+    tbody.replaceChildren();
+    emptyRow(tbody, 2, "Could not load: " + e.message);
+  }
+}
+
+async function loadPage() {
+  const p = new URLSearchParams(state.filters);
+  p.set("size", state.size);
+  const token = state.tokens[state.index];
+  if (token) p.set("page_token", token);
+  $("loading").hidden = false;
+  try {
+    const data = await getJson("api/workloads?" + p);
+    state.tokens[state.index + 1] = data.next_token;
+    state.tokens.length = state.index + 2;
+    renderRows(data);
+  } catch (e) {
+    showError("Could not load workloads: " + e.message);
+    $("rows").replaceChildren();
+    $("page-info").textContent = "";
+  } finally {
+    $("loading").hidden = true;
+  }
+}
+
+async function loadSummary() {
+  for (const id of ["k-total", "k-cpu", "k-mem", "k-gpu", "k-oom"]) $(id).textContent = "…";
+  try {
+    renderSummary(await getJson("api/workloads/summary?" + state.filters));
+  } catch (e) {
+    for (const id of ["k-total", "k-cpu", "k-mem", "k-gpu", "k-oom"]) $(id).textContent = "–";
+    showError("Could not load the summary: " + e.message);
+  }
+}
+
+async function loadOptions() {
+  try {
+    const o = await getJson("api/workloads/options");
+    const fill = (sel, values, firstValue, firstLabel) => {
+      const current = sel.value;
+      const first = el("option", { text: firstLabel });
+      first.value = firstValue;
+      sel.replaceChildren(first);
+      for (const v of values) { const opt = el("option", { text: v }); opt.value = v; sel.append(opt); }
+      ensureOption(sel, current);
+      sel.value = current;
+    };
+    fill($("f-type"), o.types, "all", "All types");
+    fill($("f-status"), o.statuses, "", "Any status");
+    fill($("f-month"), o.months, "", "All months");
+  } catch { /* the dropdowns keep what they have; the table shows the real error */ }
+}
+
+// ---- rendering ---------------------------------------------------------------------------------
+function renderRows(data) {
+  const tbody = $("rows");
+  tbody.replaceChildren();
+  if (!data.rows.length) emptyRow(tbody, 11, "No workloads match these filters.");
+  for (const r of data.rows) {
+    const kind = statusKind(r.status);
+    const user = el("td", {}, link(r.creator ?? "—", r.creator_url),
+      r.creator_name && r.creator_name !== r.creator ? el("div", { className: "small text-body-secondary", text: r.creator_name }) : null);
+    const details = el("td", { className: "col-desc small" });
+    if (r.oom_killed) details.append(el("span", { className: "badge text-bg-danger me-1", text: "OOM killed" }));
+    if (r.message) details.append(el("div", { text: r.message }));
+    if (r.k8s_reason) details.append(el("div", { className: "text-body-secondary", text: `k8s: ${r.k8s_reason}` +
+      (r.k8s_exit_code ? ` (exit ${r.k8s_exit_code})` : "") }));
+    const running = kind === "running";
+    tbody.append(el("tr", {},
+      el("td", { text: fmtTime(r.created_at), title: `${r.created_at ?? ""} · id ${r.id ?? ""}` }),
+      el("td", { className: "col-ua" }, link(r.name ?? "(unnamed)", r.workload_url)),
+      el("td", {}, el("span", { className: "badge text-bg-light border fw-normal", text: r.workload_type ?? "—" })),
+      el("td", {}, el("span", { className: `badge fw-normal ${STATUS_BADGE[kind]}`, text: r.status ?? "—" })),
+      user,
+      el("td", {}, link(r.project_name ?? "—", r.project_url)),
+      el("td", { className: "text-end json-num", text: fmtNum(r.cpu, 2) }),
+      el("td", { className: "text-end json-num", text: fmtNum(r.memory, 2) }),
+      el("td", { className: "text-end json-num", text: fmtNum(r.nvidia_gpu, 0) }),
+      el("td", { className: "text-end json-num", text: (running ? "running " : "") + fmtDuration(r.seconds),
+        title: running ? "Still running: time since it started" : "" }),
+      details));
+  }
+  const first = data.rows.length ? state.index * data.size + 1 : 0;
+  const last = state.index * data.size + data.rows.length;
+  const pages = Math.max(1, Math.ceil(data.total / data.size));
+  $("page-info").textContent =
+    `${first.toLocaleString()}–${last.toLocaleString()} of ${data.total.toLocaleString()} · page ${state.index + 1} of ${pages.toLocaleString()}`;
+  $("prev").disabled = state.index === 0;
+  $("next").disabled = !data.next_token;
+}
+
+// monthly bars for all time (click one to drill into its days), daily bars for one month
+function renderTimeline() {
+  const s = state.summary;
+  if (!s) return;
+  const t = s.timeline;
+  const monthly = t.bucket === "month";
+  const month = state.filters.get("month");
+  $("timeline-title").textContent = `${MEASURES[state.measure]} per ${monthly ? "month" : "day"}`;
+  $("range-label").textContent = month ? month : (t.from ? `all months (${t.from.slice(0, 7)} → ${t.to.slice(0, 7)})` : "no workloads");
+  $("all-months").hidden = !month;
+  $("drill-hint").hidden = !monthly || !t.points.length;
+  const labels = t.points.map((p) => (monthly ? p.period : p.period.slice(8)));
+  const values = t.points.map((p) => p[state.measure]);
+  barChart("chart-days", labels, values, false, MEASURES[state.measure],
+    monthly ? (i) => drillInto(t.points[i].period) : null);
+}
+
+function drillInto(month) {
+  ensureOption($("f-month"), month);
+  $("f-month").value = month;
+  loadAll();
+}
+
+function showFetchedAt(iso) {
+  if (!iso) return;
+  const t = new Date(iso);
+  $("fetched-at").textContent = "Data as of " + t.toISOString().slice(11, 16) + " UTC";
+  $("fetched-at").dataset.iso = iso;
+}
+
+async function refreshData() {
+  const btn = $("refresh");
+  btn.disabled = true;
+  $("refresh-spin").hidden = false;
+  showError("");
+  try {
+    const res = await fetch("api/workloads/refresh", { method: "POST", headers: { Accept: "application/json" } });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
+    loadOptions();
+    loadProjects();
+    await loadAll();
+  } catch (e) {
+    showError("Could not refresh: " + e.message);
+  } finally {
+    $("refresh-spin").hidden = true;
+    btn.disabled = false;
+  }
+}
+
+function renderSummary(s) {
+  showFetchedAt(s.fetched_at);
+  $("k-total").textContent = s.total.toLocaleString();
+  $("k-cpu").textContent = fmtNum(s.cpu_hours);
+  $("k-mem").textContent = fmtNum(s.memory_gb_hours);
+  $("k-gpu").textContent = fmtNum(s.gpu_hours);
+  $("k-oom").textContent = s.oom_killed.toLocaleString();
+  const note = $("truncated");
+  note.hidden = !s.truncated;
+  note.textContent = s.truncated
+    ? `Charts and totals other than the workload count cover the newest ${s.counted.toLocaleString()} of ` +
+      `${s.total.toLocaleString()} workloads. Pick a month (or narrow the filters) to include all of them.`
+    : "";
+  state.summary = s;
+  renderTimeline();
+  doughnutChart("chart-status", "legend-status", s.by_status, statusHex);
+  doughnutChart("chart-type", "legend-type", s.by_type, typeHex);
+  renderStatusTable(s.by_status);
+  doughnutChart("chart-cpu-app", "legend-cpu-app", s.cpu_hours_by_app, rankHex);
+  doughnutChart("chart-mem-app", "legend-mem-app", s.memory_hours_by_app, rankHex);
+  doughnutChart("chart-cpu-project", "legend-cpu-project", s.cpu_hours_by_project, rankHex);
+  doughnutChart("chart-mem-project", "legend-mem-project", s.memory_hours_by_project, rankHex);
+  barChart("chart-users", s.top_users.map((x) => x.name), s.top_users.map((x) => x.count), true, "Workloads");
+  barChart("chart-projects", s.top_projects.map((x) => x.name), s.top_projects.map((x) => x.count), true, "Workloads");
+}
+
+// a count table with a Totals row on top, like the rest of the dashboard's tables
+function countTable(tbody, items, total, emptyText) {
+  tbody.replaceChildren();
+  if (!items.length) { emptyRow(tbody, 2, emptyText); return; }
+  tbody.append(el("tr", { className: "table-total" }, el("td", { className: "ps-3", text: "Totals" }),
+    el("td", { className: "text-end pe-3 json-num", text: total.toLocaleString() })));
+  for (const x of items) {
+    tbody.append(el("tr", {}, el("td", { className: "ps-3", text: x.name }),
+      el("td", { className: "text-end pe-3 json-num", text: x.count.toLocaleString() })));
+  }
+}
+
+function renderStatusTable(byStatus) {
+  countTable($("status-table"), byStatus, byStatus.reduce((a, x) => a + x.count, 0), "No workloads");
+}
+
+function renderAllocated(a) {
+  $("alloc-label").textContent = `${a.running.toLocaleString()} running workloads hold ${fmtNum(a.cpu, 2)} vCPU and ` +
+    `${fmtNum(a.memory, 2)} GiB across ${a.users} users` + (a.by_user.length < a.users ? ` (top ${a.by_user.length} shown)` : "");
+  const names = a.by_user.map((u) => u.name);
+  barChart("chart-alloc-cpu", names, a.by_user.map((u) => u.cpu), true, "vCPU");
+  barChart("chart-alloc-mem", names, a.by_user.map((u) => u.memory), true, "GiB");
+}
+
+function renderProjects(o) {
+  $("k-projects").textContent = o.projects.toLocaleString();
+  $("k-projects-note").textContent = `${o.with_runtime.toLocaleString()} with an application or job runtime`;
+  // a project using several languages counts under each, so Totals is the number of distinct projects
+  countTable($("language-table"), o.languages, o.with_runtime, "No application or job runtimes found");
+  const none = o.projects - o.with_runtime;
+  const fromWorkloads = o.source === "workloads";
+  $("language-source").textContent = fromWorkloads
+    ? "all projects, from the runtimes their workloads ran on"
+    : "all projects, from their applications' and jobs' runtimes";
+  $("language-note").textContent = "A project counts under every language it uses. " + (fromWorkloads
+    ? `${none.toLocaleString()} projects have no workloads.`
+    : `${none.toLocaleString()} projects have no application or job runtime (sessions aren't counted: set CAI_API_V1_KEY to include them).`) +
+    (o.failed_lookups ? ` ${o.failed_lookups} lookups failed.` : "");
+}
+
+// ---- wiring ------------------------------------------------------------------------------------
+async function init() {
+  const p = new URLSearchParams(location.search);
+  writeSessionForm(p);
+  const size = parseInt(p.get("size"), 10);
+  if (PAGE_SIZES.includes(size)) state.size = size;
+  $("size").value = String(state.size);
+
+  $("f-month").addEventListener("change", () => loadAll());
+  $("refresh").addEventListener("click", refreshData);
+  $("all-months").addEventListener("click", () => { $("f-month").value = ""; loadAll(); });
+  for (const r of document.querySelectorAll("input[name=measure]")) {
+    r.addEventListener("change", () => { state.measure = r.value; renderTimeline(); });
+  }
+  $("filters").addEventListener("submit", (ev) => { ev.preventDefault(); loadAll(); });
+  $("reset").addEventListener("click", () => { writeSessionForm(new URLSearchParams()); loadAll(); });
+  $("size").addEventListener("change", () => {
+    state.size = parseInt($("size").value, 10); state.tokens = [null]; state.index = 0; syncUrl(); loadPage();
+  });
+  $("prev").addEventListener("click", () => { if (state.index > 0) { state.index--; loadPage(); } });
+  $("next").addEventListener("click", () => { if (state.tokens[state.index + 1]) { state.index++; loadPage(); } });
+
+  const c = await loadWhoami();
+  if (c && !c.cai_api) {
+    $("nokey").hidden = false;
+    return;
+  }
+  loadOptions();
+  loadProjects();
+  loadAll();
+}
+
+init();

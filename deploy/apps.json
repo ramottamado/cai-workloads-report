@@ -1,0 +1,18 @@
+{
+  "_comment": "Secrets are not here: set them after creating the app with cai_apps.py set workloads-report CAI_API_KEY=@<file> CAI_API_V1_KEY=@<file>",
+  "runtime_match": "pbj-workbench-python3.12-standard",
+  "apps": [
+    {
+      "name": "Workloads Report",
+      "subdomain": "workloads-report",
+      "script": "workloads-report/deploy/app_launcher.py",
+      "cpu": 1,
+      "memory": 2,
+      "description": "Sessions, jobs, applications and models from the CAI API: usage, languages, allocation. Project collaborators only (CAI login).",
+      "bypass_authentication": false,
+      "env": {
+        "CDSW_APP_POLLING_ENDPOINT": "/health"
+      }
+    }
+  ]
+}
