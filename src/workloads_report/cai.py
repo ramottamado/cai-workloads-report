@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
+import hashlib
 import json
 import logging
 import ssl
@@ -30,14 +31,33 @@ import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, replace
 from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 from .cache import SqliteCache
 from .filters import PAGE_SIZES, FilterError, one, timeline
 
 cai_logger = logging.getLogger("workloads_report.cai")
+
+
+def _code_version() -> str:
+    """A hash of the code that shapes the cached answers. Cache keys carry it, so a deploy that
+    changes the shape of an answer never serves one cached by the previous code (the cache outlives
+    restarts); old entries are deleted a day later (cache.STALE_MAX)."""
+    h = hashlib.sha256()
+    for name in ("cai.py", "filters.py"):
+        h.update((Path(__file__).parent / name).read_bytes())
+    return h.hexdigest()[:12]
+
+
+CACHE_VERSION = _code_version()
+
+
+def cache_name(key: Any) -> str:
+    """The cache's name for key: the code version, then the key's repr."""
+    return f"{CACHE_VERSION}:{key!r}"
 ALL_TYPES = "all"  # "every workload type", the same as no type
 SUMMARY_CAP = 5000  # most records a summary reads
 FETCH_PAGE_SIZE = 1000
@@ -441,7 +461,7 @@ class UsageClient:
         - fresh: served as is;
         - expired (up to cache.STALE_MAX): served at once, and one background fetch replaces it;
         - missing: fetched while the request waits; simultaneous requests share one fetch."""
-        name = repr(key)
+        name = cache_name(key)
         hit = self._cache.lookup(name)
         if hit is not None and hit[1]:
             return hit[0]

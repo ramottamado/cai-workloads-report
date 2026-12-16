@@ -4,8 +4,8 @@ import json
 import pytest
 from mock_usage import KEY, FakeUsageApi, record
 
-from workloads_report.cai import (ApiError, UsageClient, UsageFilters, parse_usage_filters, parse_usage_paging, seconds,
-                            usage_params)
+from workloads_report.cai import (ApiError, UsageClient, UsageFilters, cache_name, parse_usage_filters, parse_usage_paging,
+                            seconds, usage_params)
 from workloads_report.filters import FilterError
 
 TODAY = dt.date(2026, 12, 16)
@@ -323,7 +323,16 @@ def test_sqlite_cache_survives_a_new_client(api, tmp_path):
     assert c2.summary(UsageFilters(None, None)) == first and len(api.requests) == n
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and stat.S_IMODE(os.stat(tmp_path / "c").st_mode) == 0o700
     assert c2.refresh()["dropped"] == 1
-    assert SqliteCache(path).get(repr(("summary", UsageFilters(None, None)))) is None
+    assert SqliteCache(path).get(cache_name(("summary", UsageFilters(None, None)))) is None
+
+
+def test_answers_cached_by_other_code_are_not_served(api, tmp_path):
+    from workloads_report.cache import SqliteCache
+    path = str(tmp_path / "cache.sqlite3")
+    key = ("summary", UsageFilters(None, None))
+    SqliteCache(path).set(f"0ld0ld0ld0ld:{key!r}", {"total": -1}, 60)  # as if from the previous release
+    s = UsageClient(api.url, KEY, cache=SqliteCache(path)).summary(UsageFilters(None, None))
+    assert s["total"] == 7 and "requested_by_user" in s
 
 
 def test_sqlite_cache_expiry(monkeypatch):
@@ -367,7 +376,7 @@ def test_stale_answer_is_served_while_a_fresh_one_is_fetched(monkeypatch):
     assert c._cached("k", 60, compute)["n"] == 1  # ...and still, without a second fetch
     release.set()
     if c._inflight:
-        c._inflight[repr("k")][1].result(5)
+        c._inflight[cache_name("k")][1].result(5)
     assert len(calls) == 2 and c._cached("k", 60, compute)["n"] == 2  # replaced in the background
 
 
@@ -403,7 +412,7 @@ def test_a_fetch_started_before_a_refresh_is_not_stored(monkeypatch):
         release.wait(5)
         return {"v": "pre-refresh"}
     assert c._cached("k", 60, slow)["v"] == "old"  # stale served, slow fetch running
-    pending = c._inflight[repr("k")][1]
+    pending = c._inflight[cache_name("k")][1]
     c.refresh()
     assert c._cached("k", 60, lambda: {"v": "fresh"})["v"] == "fresh"  # after the refresh: fetched anew
     release.set()

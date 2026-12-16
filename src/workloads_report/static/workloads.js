@@ -285,8 +285,8 @@ function renderAllocated(a) {
 // labels and the tooltip carry the real amounts. Bars keep the reference's spacing (about 44 px a
 // user) instead of spreading a few users across the whole card.
 function requestedChart(s) {
-  const users = s.requested_by_user; // largest first
-  const shown = users.length < s.users ? ` (top ${users.length} of ${s.users.toLocaleString()} users)` : "";
+  const users = s.requested_by_user || []; // largest first
+  const shown = users.length < (s.users ?? 0) ? ` (top ${users.length} of ${s.users.toLocaleString()} users)` : "";
   $("requested-label").textContent = `every workload ${filterScope()}, by what it asked for${shown}`;
   $("requested-box").style.maxWidth = 90 + Math.max(users.length, 4) * 44 + "px";
   const series = [
