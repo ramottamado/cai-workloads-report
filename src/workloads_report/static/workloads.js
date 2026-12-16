@@ -279,30 +279,28 @@ function renderAllocated(a) {
   allocChart(a);
 }
 
-// vCPU and memory are different units, so instead of two axes each bar is the user's share of the
-// total allocated now (all running workloads, not only the users shown); the tooltip gives the amounts
+// one stacked bar per user, vCPU below and memory GiB above, each amount written in its segment
+// (the user's choice, 2026-12-16). The two units share one axis, so a bar's height is vCPU + GiB,
+// mostly memory; the labels and the tooltip carry the real amounts.
 function allocChart(a) {
-  const users = a.by_user;
-  $("alloc-box").style.height = Math.max(160, 48 + users.length * 34) + "px";
-  const share = (v, total) => (total > 0 ? (100 * v) / total : 0);
+  const users = [...a.by_user].sort((x, y) => (y.cpu + y.memory) - (x.cpu + x.memory) || x.name.localeCompare(y.name));
   const series = [
-    { label: "vCPU", key: "cpu", total: a.cpu, unit: "vCPU", color: CATEGORICAL[0] },
-    { label: "Memory", key: "memory", total: a.memory, unit: "GiB", color: CATEGORICAL[1] },
+    { label: "vCPU", key: "cpu", unit: "vCPU", color: CATEGORICAL[0], ink: "#ffffff" },
+    { label: "Memory (GiB)", key: "memory", unit: "GiB", color: CATEGORICAL[1], ink: "#1a1a1a" },
   ];
   drawChart("chart-alloc", {
     type: "bar",
     data: {
       labels: users.map((u) => u.name),
       datasets: series.map((s) => ({
-        label: s.label, data: users.map((u) => share(u[s.key], s.total)), backgroundColor: s.color,
-        borderRadius: 4, borderSkipped: "start", maxBarThickness: 14, categoryPercentage: 0.8, barPercentage: 0.85,
+        label: s.label, data: users.map((u) => u[s.key]), backgroundColor: s.color,
+        borderColor: "#ffffff", borderWidth: { top: 1 }, maxBarThickness: 56, categoryPercentage: 0.8, barPercentage: 0.9,
       })),
     },
     options: {
-      indexAxis: "y",
       maintainAspectRatio: false,
       animation: false,
-      interaction: { mode: "index", axis: "y", intersect: false }, // hover a user: both bars in one tooltip
+      interaction: { mode: "index", intersect: false }, // hover a user: both amounts in one tooltip
       plugins: {
         legend: { position: "top", align: "start", labels: { boxWidth: 12, boxHeight: 12 } },
         tooltip: {
@@ -311,21 +309,61 @@ function allocChart(a) {
               const u = users[items[0].dataIndex];
               return `${u.name} · ${u.workloads.toLocaleString()} running workload${u.workloads === 1 ? "" : "s"}`;
             },
-            label: (item) => {
-              const s = series[item.datasetIndex];
-              const u = users[item.dataIndex];
-              return ` ${s.label}: ${fmtNum(u[s.key], 2)} ${s.unit} (${fmtNum(item.raw, 1)}% of ${fmtNum(s.total, 2)})`;
-            },
+            label: (item) => ` ${series[item.datasetIndex].label}: ${fmtNum(item.raw, 2)}`,
           },
         },
       },
       scales: {
-        x: { beginAtZero: true, suggestedMax: 10, grid: { color: "rgba(0,0,0,.08)" },
-             ticks: { callback: (v) => v + "%" }, title: { display: true, text: "Share of all allocated now" } },
-        y: { grid: { display: false }, ticks: { autoSkip: false } },
+        x: { stacked: true, grid: { display: false }, ticks: { autoSkip: false, maxRotation: 45 } },
+        y: { stacked: true, beginAtZero: true, grid: { color: "rgba(0,0,0,.08)" },
+             title: { display: true, text: "vCPU and memory GiB" } },
       },
     },
+    plugins: [segmentLabels(series)],
   });
+}
+
+// writes each segment's value inside it: across when it fits, else up the bar; none in a segment under 14 px
+function segmentLabels(series) {
+  return {
+    id: "segmentLabels",
+    afterDatasetsDraw(chart) {
+      const ctx = chart.ctx;
+      ctx.save();
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      chart.data.datasets.forEach((ds, di) => {
+        ctx.fillStyle = series[di].ink;
+        chart.getDatasetMeta(di).data.forEach((bar, i) => {
+          const v = ds.data[i];
+          if (!v) return;
+          const text = compact(v);
+          const { x, y, base, width } = bar.getProps(["x", "y", "base", "width"], true);
+          const h = Math.abs(base - y);
+          const w = ctx.measureText(text).width;
+          const mid = (y + base) / 2;
+          if (h < 14) return; // too short for text: the tooltip has it
+          if (w + 6 <= width) {
+            ctx.fillText(text, x, mid);
+          } else if (w + 6 <= h && width >= 14) { // too wide: up the bar, as in a narrow window
+            ctx.save();
+            ctx.translate(x, mid);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(text, 0, 0);
+            ctx.restore();
+          }
+        });
+      });
+      ctx.restore();
+    },
+  };
+}
+
+// 2940 -> "2.94k", 12.5 -> "12.5"
+function compact(v) {
+  if (Math.abs(v) >= 1000) return (v / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) + "k";
+  return v.toLocaleString(undefined, { maximumFractionDigits: 1 });
 }
 
 // "in 2026-12" or "ever", and whether other filters narrow it
