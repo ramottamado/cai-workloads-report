@@ -10,6 +10,7 @@ workloads-report = "workloads_report.server:main"
 
 [dependency-groups]
 dev = [
+    "black>=26.12.0",
     "pyright>=1.1.400",
     "pytest>=8.0",
 ]
@@ -32,3 +33,7 @@ typeCheckingMode = "standard"
 venvPath = "."
 venv = ".venv"
 extraPaths = ["src", "tests"]
+
+[tool.black]
+line-length = 120  # the code's existing width
+target-version = ["py312"]

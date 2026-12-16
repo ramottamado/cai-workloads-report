@@ -61,8 +61,13 @@ def test_page_health_and_static(server):
     assert get(server + "/health") == (200, b"ok")
     status, body = get(server + "/")
     assert status == 200 and b"<title>Workloads report" in body and b"static/workloads.js" in body
-    for path in ("/static/common.js", "/static/workloads.js", "/static/app.css",
-                 "/static/vendor/bootstrap.min.css", "/static/vendor/chart.umd.min.js"):
+    for path in (
+        "/static/common.js",
+        "/static/workloads.js",
+        "/static/app.css",
+        "/static/vendor/bootstrap.min.css",
+        "/static/vendor/chart.umd.min.js",
+    ):
         assert get(server + path)[0] == 200, path
     assert get(server + "/static/../server.py")[0] == 404
     assert get(server + "/api/events")[0] == 404  # the events page is another app now
@@ -85,7 +90,13 @@ def test_workloads_routes(server):
     assert json.loads(get(server + "/api/workloads/summary")[1])["total"] == 3
     assert json.loads(get(server + "/api/workloads/options")[1])["types"] == ["session"]
     assert set(json.loads(get(server + "/api/workloads/allocated")[1])) == {
-        "running", "cpu", "memory", "users", "by_user", "fetched_at"}
+        "running",
+        "cpu",
+        "memory",
+        "users",
+        "by_user",
+        "fetched_at",
+    }
     assert json.loads(get(server + "/api/workloads/projects")[1])["projects"] == 1
     assert json.loads(get(server + "/api/workloads/projects?month=2026-01")[1])["projects"] == 0
     status, body = get(server + "/api/workloads?size=7")

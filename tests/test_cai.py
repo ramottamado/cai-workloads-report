@@ -4,8 +4,16 @@ import json
 import pytest
 from mock_usage import KEY, FakeUsageApi, record
 
-from workloads_report.cai import (ApiError, UsageClient, UsageFilters, cache_name, parse_usage_filters, parse_usage_paging,
-                            seconds, usage_params)
+from workloads_report.cai import (
+    ApiError,
+    UsageClient,
+    UsageFilters,
+    cache_name,
+    parse_usage_filters,
+    parse_usage_paging,
+    seconds,
+    usage_params,
+)
 from workloads_report.filters import FilterError
 
 TODAY = dt.date(2026, 12, 16)
@@ -15,8 +23,17 @@ NOW = dt.datetime(2026, 12, 16, 12, 0, tzinfo=dt.UTC)
 @pytest.fixture
 def api():
     recs = [record(i) for i in range(7)]
-    recs[1].update(workload_type="job", status="failed", creator="bo", project_name="Beta", oom_killed=True,
-                   cpu=4, memory=8, nvidia_gpu=1, duration="1800")
+    recs[1].update(
+        workload_type="job",
+        status="failed",
+        creator="bo",
+        project_name="Beta",
+        oom_killed=True,
+        cpu=4,
+        memory=8,
+        nvidia_gpu=1,
+        duration="1800",
+    )
     recs[2].update(status="running", duration="0", created_at="2026-12-16T10:00:00Z")
     fake = FakeUsageApi(recs)
     yield fake
@@ -33,7 +50,10 @@ def test_parse_filters_defaults_to_all_types_all_time():
 
 def test_month_filter():
     from workloads_report.cai import month_list, parse_month
-    assert parse_usage_filters({"month": ["2026-11"]}) == UsageFilters(dt.date(2026, 11, 1), dt.date(2026, 11, 30), None)
+
+    assert parse_usage_filters({"month": ["2026-11"]}) == UsageFilters(
+        dt.date(2026, 11, 1), dt.date(2026, 11, 30), None
+    )
     assert parse_month("2026-12") == (dt.date(2026, 12, 1), dt.date(2026, 12, 31))
     assert parse_month("2024-02") == (dt.date(2024, 2, 1), dt.date(2024, 2, 29))
     for bad in ("2026-13", "11/2026", "2026"):
@@ -44,18 +64,24 @@ def test_month_filter():
     assert month_list(None, TODAY) == ["2026-12"]
     params = usage_params(parse_usage_filters({"month": ["2026-11"]}))
     assert json.loads(params["time_range_search_filter"]) == {
-        "created_time": {"min": "2026-11-01 00:00:00", "max": "2026-11-30 23:59:59"}}
+        "created_time": {"min": "2026-11-01 00:00:00", "max": "2026-11-30 23:59:59"}
+    }
 
 
 def test_timeline_monthly_for_all_time_and_daily_for_a_month():
     from workloads_report.cai import summarize
-    recs = [record(1, created_at="2026-11-30T10:00:00Z", cpu=2, memory=4, duration="3600"),
-            record(2, created_at="2026-12-02T10:00:00Z", cpu=1, memory=2, duration="7200"),
-            record(3, created_at="2026-12-02T11:00:00Z", cpu=1, memory=1, duration="3600")]
+
+    recs = [
+        record(1, created_at="2026-11-30T10:00:00Z", cpu=2, memory=4, duration="3600"),
+        record(2, created_at="2026-12-02T10:00:00Z", cpu=1, memory=2, duration="7200"),
+        record(3, created_at="2026-12-02T11:00:00Z", cpu=1, memory=1, duration="3600"),
+    ]
     t = summarize(UsageFilters(None, None), recs, 3, NOW)["timeline"]
     assert t["bucket"] == "month"  # even though the data spans only a few days
-    assert t["points"] == [{"period": "2026-11", "count": 1, "cpu_hours": 2.0, "memory_gb_hours": 4.0},
-                           {"period": "2026-12", "count": 2, "cpu_hours": 3.0, "memory_gb_hours": 5.0}]
+    assert t["points"] == [
+        {"period": "2026-11", "count": 1, "cpu_hours": 2.0, "memory_gb_hours": 4.0},
+        {"period": "2026-12", "count": 2, "cpu_hours": 3.0, "memory_gb_hours": 5.0},
+    ]
     d = summarize(UsageFilters(dt.date(2026, 12, 1), dt.date(2026, 12, 31)), recs[1:], 2, NOW)["timeline"]
     assert d["bucket"] == "day" and len(d["points"]) == 31
     assert d["points"][1] == {"period": "2026-12-02", "count": 2, "cpu_hours": 3.0, "memory_gb_hours": 5.0}
@@ -72,11 +98,16 @@ def test_usage_params():
     f = UsageFilters(dt.date(2026, 12, 1), dt.date(2026, 12, 2), "session", "running", "ana", "Alpha", "ssh")
     p = usage_params(f)
     assert p["sort"] == "-created_at"
-    assert json.loads(p["search_filter"]) == {"workload_type": "session", "status": "running", "creator": "ana",
-                                              "project_name": "Alpha"}
+    assert json.loads(p["search_filter"]) == {
+        "workload_type": "session",
+        "status": "running",
+        "creator": "ana",
+        "project_name": "Alpha",
+    }
     assert json.loads(p["multi_column_search_filter"]) == {"project_or_workload_name": "ssh"}
     assert json.loads(p["time_range_search_filter"]) == {
-        "created_time": {"min": "2026-12-01 00:00:00", "max": "2026-12-02 23:59:59"}}
+        "created_time": {"min": "2026-12-01 00:00:00", "max": "2026-12-02 23:59:59"}
+    }
     assert usage_params(UsageFilters(None, None, None)) == {"sort": "-created_at"}  # all time, all types
 
 
@@ -101,8 +132,15 @@ def test_page_follows_tokens_and_trims(api):
 
 def test_project_link_has_the_owner():
     from workloads_report.cai import project_page
-    rec = record(1, project_info={"id": 7, "html_url": "https://cai.example/alpha",
-                                  "url": "https://cai.example/api/v1/projects/ana/alpha"})
+
+    rec = record(
+        1,
+        project_info={
+            "id": 7,
+            "html_url": "https://cai.example/alpha",
+            "url": "https://cai.example/api/v1/projects/ana/alpha",
+        },
+    )
     assert project_page(rec) == "https://cai.example/ana/alpha"
     assert project_page(record(1, project_info={"html_url": "https://cai.example/alpha"})) is None
     assert project_page(record(1, project_info={"url": "javascript:x/api/v1/projects/a/b"})) is None
@@ -123,8 +161,10 @@ def test_summary_aggregates_and_caches(api):
     assert s["top_users"][0] == {"name": "ana", "count": 6}
     assert s["oom_killed"] == 1 and s["gpu_hours"] == 0.5
     # requested vCPU and GiB summed per user (not per hour), largest first
-    assert s["requested_by_user"] == [{"name": "ana", "cpu": 12.0, "memory": 24.0, "workloads": 6},
-                                      {"name": "bo", "cpu": 4.0, "memory": 8.0, "workloads": 1}]
+    assert s["requested_by_user"] == [
+        {"name": "ana", "cpu": 12.0, "memory": 24.0, "workloads": 6},
+        {"name": "bo", "cpu": 4.0, "memory": 8.0, "workloads": 1},
+    ]
     assert s["users"] == 2
     assert sum(p["count"] for p in s["timeline"]["points"]) == 7
     n = len(api.requests)
@@ -159,6 +199,7 @@ def test_with_token_repeats_the_filters_the_server_used():
     import base64
 
     from workloads_report.cai import with_token
+
     state = {"pageSize": 1, "offset": 1, "searchFilter": {"workload_type": "session", "creator": "ana"}, "sort": []}
     token = base64.b64encode(json.dumps(state).encode()).decode().rstrip("=")
     params = {"sort": "-created_at", "search_filter": json.dumps({"workload_type": "session"}), "page_size": 1}
@@ -171,14 +212,20 @@ def test_with_token_repeats_the_filters_the_server_used():
 
 def test_hours_per_application_and_project():
     from workloads_report.cai import summarize
-    recs = [record(1, workload_type="application", name="Dash", project_name="Alpha", cpu=2, memory=4, duration="7200"),
-            record(2, workload_type="application", name="Dash", project_name="Beta", cpu=1, memory=2, duration="3600"),
-            record(3, workload_type="session", project_name="Alpha", cpu=4, memory=8, duration="1800"),
-            record(4, workload_type="application", name="Idle", project_name="Beta", cpu=1, memory=1, duration="0")]
+
+    recs = [
+        record(1, workload_type="application", name="Dash", project_name="Alpha", cpu=2, memory=4, duration="7200"),
+        record(2, workload_type="application", name="Dash", project_name="Beta", cpu=1, memory=2, duration="3600"),
+        record(3, workload_type="session", project_name="Alpha", cpu=4, memory=8, duration="1800"),
+        record(4, workload_type="application", name="Idle", project_name="Beta", cpu=1, memory=1, duration="0"),
+    ]
     s = summarize(UsageFilters(None, None), recs, 4, NOW)
     assert s["cpu_hours_by_app"] == [{"name": "Dash · Alpha", "count": 4.0}, {"name": "Dash · Beta", "count": 1.0}]
     assert s["memory_hours_by_app"] == [{"name": "Dash · Alpha", "count": 8.0}, {"name": "Dash · Beta", "count": 2.0}]
-    assert s["cpu_hours_by_project"] == [{"name": "Alpha", "count": 6.0}, {"name": "Beta", "count": 1.0}]  # sessions too
+    assert s["cpu_hours_by_project"] == [
+        {"name": "Alpha", "count": 6.0},
+        {"name": "Beta", "count": 1.0},
+    ]  # sessions too
     assert s["memory_hours_by_project"] == [{"name": "Alpha", "count": 12.0}, {"name": "Beta", "count": 2.0}]
 
 
@@ -188,8 +235,10 @@ def test_allocated_now_counts_only_running_and_ignores_dates(api):
     c = UsageClient(api.url, KEY)
     a = c.allocated_now(UsageFilters(TODAY, TODAY, None, status="failed"))  # dates and status are ignored
     assert (a["running"], a["cpu"], a["memory"], a["users"]) == (2, 10.0, 36.0, 2)
-    assert a["by_user"] == [{"name": "bo", "cpu": 8.0, "memory": 32.0, "workloads": 1},
-                            {"name": "ana", "cpu": 2.0, "memory": 4.0, "workloads": 1}]
+    assert a["by_user"] == [
+        {"name": "bo", "cpu": 8.0, "memory": 32.0, "workloads": 1},
+        {"name": "ana", "cpu": 2.0, "memory": 4.0, "workloads": 1},
+    ]
     sent = json.loads(api.requests[-1]["search_filter"])
     assert sent["status"] == "running" and "time_range_search_filter" not in api.requests[-1]
 
@@ -203,29 +252,49 @@ def _in_project(rec: dict, pid: int, owner: str, slug: str, base: str = "https:/
 
 
 def test_projects_overview_without_v1_key_uses_app_and_job_runtimes():
-    runtimes = [{"image_identifier": "img/py39", "kernel": "Python 3.9"}, {"image_identifier": "img/py310", "kernel": "Python 3.10"},
-                {"image_identifier": "img/r", "kernel": "R 4.5"}]
+    runtimes = [
+        {"image_identifier": "img/py39", "kernel": "Python 3.9"},
+        {"image_identifier": "img/py310", "kernel": "Python 3.10"},
+        {"image_identifier": "img/r", "kernel": "R 4.5"},
+    ]
     projects = [{"id": f"p{i}", "name": f"P{i}", "slug": f"p{i}", "owner": {"username": "ana"}} for i in range(5)]
-    apps = {"p0": [{"runtime_identifier": "img/py39"}, {"runtime_identifier": "img/py39"}],
-            "p1": [{"runtime_identifier": "img/py310"}], "p3": [{"runtime_identifier": "img/gone"}]}
+    apps = {
+        "p0": [{"runtime_identifier": "img/py39"}, {"runtime_identifier": "img/py39"}],
+        "p1": [{"runtime_identifier": "img/py310"}],
+        "p3": [{"runtime_identifier": "img/gone"}],
+    }
     jobs = {"p1": [{"runtime_identifier": "img/r"}], "p2": [{"runtime_identifier": "img/py39"}]}
     # workloads in p0, p1 (twice) and p4 (no runtime); none in p2 or p3
-    recs = [_in_project(record(1), 10, "ana", "p0"), _in_project(record(2), 11, "ana", "p1"),
-            _in_project(record(3), 11, "ana", "p1"), _in_project(record(4), 14, "ana", "p4")]
-    fake = FakeUsageApi(recs, projects=projects, runtimes=runtimes, apps=apps, jobs=jobs,
-                        failing={"/api/v2/projects/p4/jobs"})
+    recs = [
+        _in_project(record(1), 10, "ana", "p0"),
+        _in_project(record(2), 11, "ana", "p1"),
+        _in_project(record(3), 11, "ana", "p1"),
+        _in_project(record(4), 14, "ana", "p4"),
+    ]
+    fake = FakeUsageApi(
+        recs, projects=projects, runtimes=runtimes, apps=apps, jobs=jobs, failing={"/api/v2/projects/p4/jobs"}
+    )
     try:
         o = UsageClient(fake.url, KEY).projects_overview(ALL_TIME)
     finally:
         fake.close()
-    assert (o["projects"], o["all_projects"], o["with_runtime"], o["failed_lookups"], o["source"]) == \
-        (3, 5, 2, 1, "applications and jobs")
-    assert o["languages"] == [{"name": "Python 3.10", "count": 1}, {"name": "Python 3.9", "count": 1},
-                              {"name": "R 4.5", "count": 1}]
+    assert (o["projects"], o["all_projects"], o["with_runtime"], o["failed_lookups"], o["source"]) == (
+        3,
+        5,
+        2,
+        1,
+        "applications and jobs",
+    )
+    assert o["languages"] == [
+        {"name": "Python 3.10", "count": 1},
+        {"name": "Python 3.9", "count": 1},
+        {"name": "R 4.5", "count": 1},
+    ]
 
 
 def test_dashboard_kernel():
     from workloads_report.cai import dashboard_kernel
+
     assert dashboard_kernel({"runtime": {"kernel": "Python 3.12", "edition": "Standard"}}) == "Python 3.12"
     assert dashboard_kernel({"runtime": {"kernel": None, "edition": "Agent Studio"}}) == "Agent Studio"
     assert dashboard_kernel({"runtime": None, "kernel": "python3"}) == "Engine: python3"  # legacy engine
@@ -237,15 +306,26 @@ def test_languages_from_every_workload_with_the_v1_key():
 
     def dash(i: int, kernel: str | None, legacy: str | None = None) -> dict:
         return {"id": f"w{i}", "runtime": {"kernel": kernel} if kernel else None, "kernel": legacy}
+
     # w1, w2: alpha on Python 3.12 and R; w3: beta on a legacy engine; w4: broken (lookup fails)
-    dashboards = {"/api/v1/projects/ana/alpha": [dash(1, "Python 3.12"), dash(2, "R 4.5"), dash(90, "Julia"), dash(91, "Julia")],
-                  "/api/v1/projects/bo/beta": [dash(3, None, "python3")],
-                  "/api/v1/projects/bo/broken": [dash(4, "Python 3.9")]}
-    fake = FakeUsageApi([], projects=[{"id": f"p{i}"} for i in range(6)], dashboards=dashboards,
-                        failing={"/api/v1/projects/bo/broken/dashboards"})
-    recs = [_in_project(record(1), 1, "ana", "alpha", fake.url), _in_project(record(2), 1, "ana", "alpha", fake.url),
-            _in_project(record(3), 2, "bo", "beta", fake.url), _in_project(record(4), 3, "bo", "broken", fake.url),
-            _in_project(record(5), 4, "eve", "x", "https://elsewhere.example")]  # never gets the key
+    dashboards = {
+        "/api/v1/projects/ana/alpha": [dash(1, "Python 3.12"), dash(2, "R 4.5"), dash(90, "Julia"), dash(91, "Julia")],
+        "/api/v1/projects/bo/beta": [dash(3, None, "python3")],
+        "/api/v1/projects/bo/broken": [dash(4, "Python 3.9")],
+    }
+    fake = FakeUsageApi(
+        [],
+        projects=[{"id": f"p{i}"} for i in range(6)],
+        dashboards=dashboards,
+        failing={"/api/v1/projects/bo/broken/dashboards"},
+    )
+    recs = [
+        _in_project(record(1), 1, "ana", "alpha", fake.url),
+        _in_project(record(2), 1, "ana", "alpha", fake.url),
+        _in_project(record(3), 2, "bo", "beta", fake.url),
+        _in_project(record(4), 3, "bo", "broken", fake.url),
+        _in_project(record(5), 4, "eve", "x", "https://elsewhere.example"),
+    ]  # never gets the key
     fake.records = recs
     try:
         o = UsageClient(fake.url, KEY, api_v1_key=V1_KEY).projects_overview(ALL_TIME)
@@ -255,8 +335,11 @@ def test_languages_from_every_workload_with_the_v1_key():
     assert o["source"] == "workloads" and (o["projects"], o["all_projects"]) == (4, 6)
     assert (o["with_runtime"], o["failed_lookups"]) == (2, 1)
     # Julia ran in alpha, but not in these workloads
-    assert o["languages"] == [{"name": "Engine: python3", "count": 1}, {"name": "Python 3.12", "count": 1},
-                              {"name": "R 4.5", "count": 1}]
+    assert o["languages"] == [
+        {"name": "Engine: python3", "count": 1},
+        {"name": "Python 3.12", "count": 1},
+        {"name": "R 4.5", "count": 1},
+    ]
     # alpha's 4 dashboards come in pages of 2; no call to the other host
     assert calls.count("/api/v1/projects/ana/alpha/dashboards") == 2
     assert not any("eve" in c for c in calls)
@@ -264,29 +347,46 @@ def test_languages_from_every_workload_with_the_v1_key():
 
 def test_project_count_follows_the_filters_and_tells_same_names_apart():
     from mock_usage import V1_KEY
-    dashboards = {"/api/v1/projects/ana/alpha": [{"id": "w1", "runtime": {"kernel": "Python 3.12"}}],
-                  "/api/v1/projects/bo/alpha": [{"id": "w2", "runtime": {"kernel": "R 4.5"}},
-                                                {"id": "w3", "runtime": {"kernel": "Python 3.12"}}]}
+
+    dashboards = {
+        "/api/v1/projects/ana/alpha": [{"id": "w1", "runtime": {"kernel": "Python 3.12"}}],
+        "/api/v1/projects/bo/alpha": [
+            {"id": "w2", "runtime": {"kernel": "R 4.5"}},
+            {"id": "w3", "runtime": {"kernel": "Python 3.12"}},
+        ],
+    }
     fake = FakeUsageApi([], projects=[{"id": "a"}, {"id": "b"}], dashboards=dashboards)
     # two projects called Alpha with the same project_info.id (it isn't the project's); w3 is from November
-    fake.records = [_in_project(record(1), 1, "ana", "alpha", fake.url), _in_project(record(2), 1, "bo", "alpha", fake.url),
-                    _in_project(record(3, created_at="2026-11-20T00:00:00Z"), 1, "bo", "alpha", fake.url)]
+    fake.records = [
+        _in_project(record(1), 1, "ana", "alpha", fake.url),
+        _in_project(record(2), 1, "bo", "alpha", fake.url),
+        _in_project(record(3, created_at="2026-11-20T00:00:00Z"), 1, "bo", "alpha", fake.url),
+    ]
     try:
         c = UsageClient(fake.url, KEY, api_v1_key=V1_KEY)
         every = c.projects_overview(ALL_TIME)
         nov = c.projects_overview(UsageFilters(dt.date(2026, 11, 1), dt.date(2026, 11, 30)))
     finally:
         fake.close()
-    assert (every["projects"], every["languages"]) == (2, [{"name": "Python 3.12", "count": 2}, {"name": "R 4.5", "count": 1}])
+    assert (every["projects"], every["languages"]) == (
+        2,
+        [{"name": "Python 3.12", "count": 2}, {"name": "R 4.5", "count": 1}],
+    )
     assert (nov["projects"], nov["all_projects"], nov["languages"]) == (1, 2, [{"name": "Python 3.12", "count": 1}])
 
 
 def test_v1_key_is_only_sent_to_this_cai():
     from workloads_report.cai import ApiError
+
     c = UsageClient("https://cai.example", KEY, api_v1_key="secret")
     assert c._is_v1_project_url("https://cai.example/api/v1/projects/ana/alpha")
-    for bad in ("https://cai.example.evil.com/api/v1/projects/a/b", "https://evil.com/api/v1/projects/a/b",
-                "https://cai.example/api/v2/projects/a", "https://cai.example/api/v1/projects/../../x", None):
+    for bad in (
+        "https://cai.example.evil.com/api/v1/projects/a/b",
+        "https://evil.com/api/v1/projects/a/b",
+        "https://cai.example/api/v2/projects/a",
+        "https://cai.example/api/v1/projects/../../x",
+        None,
+    ):
         assert not c._is_v1_project_url(bad)
     with pytest.raises(ApiError):
         c._v1_list("https://evil.com/api/v1/projects/a/b/dashboards")
@@ -294,6 +394,7 @@ def test_v1_key_is_only_sent_to_this_cai():
 
 def test_refresh_drops_the_cache_at_most_every_30_s(api, monkeypatch):
     import workloads_report.cai as cai
+
     c = UsageClient(api.url, KEY)
     first = c.summary(UsageFilters(None, None))
     assert "fetched_at" in first
@@ -315,6 +416,7 @@ def test_sqlite_cache_survives_a_new_client(api, tmp_path):
     import stat
 
     from workloads_report.cache import SqliteCache
+
     path = str(tmp_path / "c" / "cache.sqlite3")
     c1 = UsageClient(api.url, KEY, cache=SqliteCache(path))
     first = c1.summary(UsageFilters(None, None))
@@ -328,6 +430,7 @@ def test_sqlite_cache_survives_a_new_client(api, tmp_path):
 
 def test_answers_cached_by_other_code_are_not_served(api, tmp_path):
     from workloads_report.cache import SqliteCache
+
     path = str(tmp_path / "cache.sqlite3")
     key = ("summary", UsageFilters(None, None))
     SqliteCache(path).set(f"0ld0ld0ld0ld:{key!r}", {"total": -1}, 60)  # as if from the previous release
@@ -337,6 +440,7 @@ def test_answers_cached_by_other_code_are_not_served(api, tmp_path):
 
 def test_sqlite_cache_expiry(monkeypatch):
     import workloads_report.cache as cache
+
     c = cache.SqliteCache()
     now = [1000.0]
     monkeypatch.setattr(cache.time, "time", lambda: now[0])
@@ -351,9 +455,9 @@ def test_sqlite_cache_expiry(monkeypatch):
     assert c.clear() == 1
 
 
-
 def _client_with_clock(monkeypatch):
     import workloads_report.cache as cache
+
     now = [1000.0]
     monkeypatch.setattr(cache.time, "time", lambda: now[0])
     return UsageClient("https://cai.example", KEY), now
@@ -361,6 +465,7 @@ def _client_with_clock(monkeypatch):
 
 def test_stale_answer_is_served_while_a_fresh_one_is_fetched(monkeypatch):
     import threading
+
     c, now = _client_with_clock(monkeypatch)
     calls, release = [], threading.Event()
 
@@ -369,6 +474,7 @@ def test_stale_answer_is_served_while_a_fresh_one_is_fetched(monkeypatch):
         if len(calls) == 2:
             release.wait(5)  # the background fetch is slow
         return {"n": len(calls)}
+
     assert c._cached("k", 60, compute)["n"] == 1  # missing: fetched while waiting
     assert c._cached("k", 60, compute)["n"] == 1 and len(calls) == 1  # fresh
     now[0] += 61
@@ -382,6 +488,7 @@ def test_stale_answer_is_served_while_a_fresh_one_is_fetched(monkeypatch):
 
 def test_simultaneous_misses_share_one_fetch(monkeypatch):
     import threading
+
     c, _ = _client_with_clock(monkeypatch)
     calls, started, release = [], threading.Event(), threading.Event()
 
@@ -390,6 +497,7 @@ def test_simultaneous_misses_share_one_fetch(monkeypatch):
         started.set()
         release.wait(5)
         return {"v": 1}
+
     results = []
     threads = [threading.Thread(target=lambda: results.append(c._cached("k", 60, compute))) for _ in range(4)]
     for t in threads:
@@ -403,6 +511,7 @@ def test_simultaneous_misses_share_one_fetch(monkeypatch):
 
 def test_a_fetch_started_before_a_refresh_is_not_stored(monkeypatch):
     import threading
+
     c, now = _client_with_clock(monkeypatch)
     c._cached("k", 60, lambda: {"v": "old"})
     now[0] += 61
@@ -411,6 +520,7 @@ def test_a_fetch_started_before_a_refresh_is_not_stored(monkeypatch):
     def slow():
         release.wait(5)
         return {"v": "pre-refresh"}
+
     assert c._cached("k", 60, slow)["v"] == "old"  # stale served, slow fetch running
     pending = c._inflight[cache_name("k")][1]
     c.refresh()
@@ -428,6 +538,7 @@ def test_a_failed_background_fetch_keeps_the_stale_answer(monkeypatch):
 
     def boom():
         raise ApiError(502, "CAI is down")
+
     assert c._cached("k", 60, boom)["v"] == 1
     for _, fut in list(c._inflight.values()):
         fut.exception(5)

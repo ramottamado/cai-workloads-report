@@ -55,8 +55,10 @@ class SqliteCache:
         now = time.time()
         with self._lock, self._db:
             self._db.execute("DELETE FROM cache WHERE expires_at <= ?", (now - STALE_MAX,))
-            self._db.execute("INSERT OR REPLACE INTO cache (key, value, stored_at, expires_at) VALUES (?, ?, ?, ?)",
-                             (key, json.dumps(value), now, now + ttl))
+            self._db.execute(
+                "INSERT OR REPLACE INTO cache (key, value, stored_at, expires_at) VALUES (?, ?, ?, ?)",
+                (key, json.dumps(value), now, now + ttl),
+            )
 
     def clear(self) -> int:
         """Drop everything; returns how many entries there were (expired ones included)."""

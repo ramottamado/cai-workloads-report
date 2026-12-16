@@ -7,6 +7,8 @@ uv=$(command -v uv || echo "$HOME/.local/bin/uv")
 
 echo "pre-commit: uv lock --check"
 "$uv" lock --check --quiet
+echo "pre-commit: black --check"
+"$uv" run --quiet black --check --quiet . || { echo "pre-commit: run 'uv run black .'" >&2; exit 1; }
 echo "pre-commit: pyright"
 "$uv" run --quiet pyright
 echo "pre-commit: pytest"

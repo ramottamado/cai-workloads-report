@@ -11,10 +11,11 @@ It started as the `/workloads` page of `/home/cdsw/user-events-monitoring` (the 
 ## Commands
 
 ```bash
-uv sync                      # dev tools (pytest, pyright); no runtime dependencies (stdlib only)
+uv sync                      # dev tools (pytest, pyright, black); no runtime dependencies (stdlib only)
 uv run pytest -q             # all tests (no CAI needed: tests/mock_usage.py fakes the API)
 uv run pytest tests/test_cai.py::test_month_filter -q   # one test
 uv run pyright               # keep at 0 errors, 0 warnings
+uv run black .               # format (line length 120, in pyproject.toml)
 CAI_API_KEY=... CDSW_DOMAIN=... env -u CDSW_APP_PORT WR_PORT=8101 uv run workloads-report   # local run
 ```
 
@@ -86,4 +87,4 @@ Env:
 
 - Repo on `main`, no remote yet. Author and committer come from the session's `GIT_AUTHOR_*` / `GIT_COMMITTER_*` env vars.
 - Every commit is SSH-signed, with the same repo-local setup as job-monitoring: `gpg.format ssh`, `commit.gpgsign true`, an ed25519 `user.signingkey` from the SSH agent, and `gpg.ssh.allowedSignersFile` = `~/.config/git/allowed_signers`.
-- The pre-commit hook `.githooks/pre-commit` runs `uv lock --check`, `uv run pyright` and `uv run pytest -q`, and blocks the commit if any fails. It checks the working tree, not only what is staged. Enable it per clone with `git config core.hooksPath .githooks` (already set in this clone).
+- The pre-commit hook `.githooks/pre-commit` runs `uv lock --check`, `uv run black --check .`, `uv run pyright` and `uv run pytest -q`, and blocks the commit if any fails. It checks the working tree, not only what is staged. Enable it per clone with `git config core.hooksPath .githooks` (already set in this clone).

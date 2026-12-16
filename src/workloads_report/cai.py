@@ -41,6 +41,19 @@ from .filters import PAGE_SIZES, FilterError, one, timeline
 
 cai_logger = logging.getLogger("workloads_report.cai")
 
+ALL_TYPES = "all"  # "every workload type", the same as no type
+SUMMARY_CAP = 5000  # most records a summary reads
+FETCH_PAGE_SIZE = 1000
+SUMMARY_TTL = 60.0
+OPTIONS_TTL = 600.0
+REFRESH_MIN_INTERVAL = 30.0  # a refresh refetches everything (~50 API calls): at most one per 30 s
+TOP_N = 10
+TOP_ALLOC_USERS = 15
+TOP_REQUESTED_USERS = 40  # bars in the requested-per-user chart
+LIST_PAGE_SIZE = 100  # projects, runtimes, applications, jobs
+PROJECT_THREADS = 8
+V1_PAGE_SIZE = 1000  # API v1 lists (dashboards) page by limit/offset
+
 
 def _code_version() -> str:
     """A hash of the code that shapes the cached answers. Cache keys carry it, so a deploy that
@@ -58,18 +71,6 @@ CACHE_VERSION = _code_version()
 def cache_name(key: Any) -> str:
     """The cache's name for key: the code version, then the key's repr."""
     return f"{CACHE_VERSION}:{key!r}"
-ALL_TYPES = "all"  # "every workload type", the same as no type
-SUMMARY_CAP = 5000  # most records a summary reads
-FETCH_PAGE_SIZE = 1000
-SUMMARY_TTL = 60.0
-OPTIONS_TTL = 600.0
-REFRESH_MIN_INTERVAL = 30.0  # a refresh refetches everything (~50 API calls): at most one per 30 s
-TOP_N = 10
-TOP_ALLOC_USERS = 15
-TOP_REQUESTED_USERS = 40  # bars in the requested-per-user chart
-LIST_PAGE_SIZE = 100  # projects, runtimes, applications, jobs
-PROJECT_THREADS = 8
-V1_PAGE_SIZE = 1000  # API v1 lists (dashboards) page by limit/offset
 
 
 class ApiError(Exception):
@@ -118,10 +119,15 @@ def parse_usage_filters(qs: dict[str, list[str]]) -> UsageFilters:
     """Filters for the workloads page: month (or all time), type (default every type) and the rest."""
     date_from, date_to = parse_month(one(qs, "month"))
     wtype = one(qs, "type")
-    return UsageFilters(date_from=date_from, date_to=date_to,
-                        type=None if not wtype or wtype.lower() == ALL_TYPES else wtype,
-                        status=one(qs, "status"), user=one(qs, "user"), project=one(qs, "project"),
-                        name=one(qs, "name"))
+    return UsageFilters(
+        date_from=date_from,
+        date_to=date_to,
+        type=None if not wtype or wtype.lower() == ALL_TYPES else wtype,
+        status=one(qs, "status"),
+        user=one(qs, "user"),
+        project=one(qs, "project"),
+        name=one(qs, "name"),
+    )
 
 
 def parse_usage_paging(qs: dict[str, list[str]]) -> tuple[str | None, int]:
@@ -138,15 +144,19 @@ def parse_usage_paging(qs: dict[str, list[str]]) -> tuple[str | None, int]:
 def usage_params(f: UsageFilters) -> dict[str, str]:
     """Query parameters for GET /api/v2/usage, newest first."""
     params = {"sort": "-created_at"}
-    search = {k: v for k, v in (("workload_type", f.type), ("status", f.status), ("creator", f.user),
-                                ("project_name", f.project)) if v}
+    search = {
+        k: v
+        for k, v in (("workload_type", f.type), ("status", f.status), ("creator", f.user), ("project_name", f.project))
+        if v
+    }
     if search:
         params["search_filter"] = json.dumps(search)
     if f.name:
         params["multi_column_search_filter"] = json.dumps({"project_or_workload_name": f.name})
     if f.date_from and f.date_to:
-        params["time_range_search_filter"] = json.dumps({"created_time": {
-            "min": f"{f.date_from.isoformat()} 00:00:00", "max": f"{f.date_to.isoformat()} 23:59:59"}})
+        params["time_range_search_filter"] = json.dumps(
+            {"created_time": {"min": f"{f.date_from.isoformat()} 00:00:00", "max": f"{f.date_to.isoformat()} 23:59:59"}}
+        )
     return params
 
 
@@ -266,8 +276,10 @@ def summarize(f: UsageFilters, records: list[dict[str, Any]], total: int, now: d
             mem[name_of(r)] += _num(r.get("memory")) * hours
 
         def ranked(c: dict[str, float]) -> list[dict[str, Any]]:
-            return [{"name": k, "count": round(v, 1)} for k, v in sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))
-                    if v > 0]
+            return [
+                {"name": k, "count": round(v, 1)} for k, v in sorted(c.items(), key=lambda kv: (-kv[1], kv[0])) if v > 0
+            ]
+
         return ranked(cpu), ranked(mem)
 
     def requested_by_user() -> list[dict[str, Any]]:
@@ -279,12 +291,15 @@ def summarize(f: UsageFilters, records: list[dict[str, Any]], total: int, now: d
             u["memory"] += _num(r.get("memory"))
             u["workloads"] += 1
         ranked = sorted(per.items(), key=lambda kv: (-(kv[1]["cpu"] + kv[1]["memory"]), kv[0]))
-        return [{"name": k, "cpu": round(v["cpu"], 2), "memory": round(v["memory"], 2), "workloads": int(v["workloads"])}
-                for k, v in ranked[:TOP_REQUESTED_USERS]]
+        return [
+            {"name": k, "cpu": round(v["cpu"], 2), "memory": round(v["memory"], 2), "workloads": int(v["workloads"])}
+            for k, v in ranked[:TOP_REQUESTED_USERS]
+        ]
 
     # an application is known by its name within its project (names repeat across projects)
     cpu_by_app, mem_by_app = hours_by(
-        lambda r: f"{r.get('name') or '(unnamed)'} · {r.get('project_name') or '(no project)'}", "application")
+        lambda r: f"{r.get('name') or '(unnamed)'} · {r.get('project_name') or '(no project)'}", "application"
+    )
     cpu_by_project, mem_by_project = hours_by(lambda r: r.get("project_name") or "(none)")
 
     return {
@@ -310,8 +325,9 @@ def summarize(f: UsageFilters, records: list[dict[str, Any]], total: int, now: d
     }
 
 
-def usage_timeline(f: UsageFilters, counts: dict[dt.date, int], cpu: dict[dt.date, float],
-                   mem: dict[dt.date, float]) -> dict[str, Any]:
+def usage_timeline(
+    f: UsageFilters, counts: dict[dt.date, int], cpu: dict[dt.date, float], mem: dict[dt.date, float]
+) -> dict[str, Any]:
     """Workloads, vCPU-hours and memory GiB-hours per month (all time) or per day (one month)."""
     bucket = "month" if f.date_from is None else "day"
     t = timeline(f.date_from, f.date_to, counts, bucket)
@@ -337,8 +353,10 @@ def allocated_by_user(running: list[dict[str, Any]], n: int = TOP_ALLOC_USERS) -
         "cpu": round(sum(_num(r.get("cpu")) for r in running), 2),
         "memory": round(sum(_num(r.get("memory")) for r in running), 2),
         "users": len(per),
-        "by_user": [{"name": k, "cpu": round(v["cpu"], 2), "memory": round(v["memory"], 2), "workloads": v["workloads"]}
-                    for k, v in users[:n]],
+        "by_user": [
+            {"name": k, "cpu": round(v["cpu"], 2), "memory": round(v["memory"], 2), "workloads": v["workloads"]}
+            for k, v in users[:n]
+        ],
     }
 
 
@@ -359,7 +377,7 @@ def project_key(rec: dict[str, Any]) -> str:
 
 
 def owner_slug(rec: dict[str, Any]) -> str | None:
-    """"<owner>/<slug>" of a usage record's project, from project_info.url (…/api/v1/projects/<owner>/<slug>);
+    """ "<owner>/<slug>" of a usage record's project, from project_info.url (…/api/v1/projects/<owner>/<slug>);
     html_url holds only the slug."""
     url = (rec.get("project_info") or {}).get("url")
     if not isinstance(url, str) or "/api/v1/projects/" not in url:
@@ -368,7 +386,9 @@ def owner_slug(rec: dict[str, Any]) -> str | None:
     return "/".join(parts) if len(parts) == 2 and all(parts) else None
 
 
-def project_languages(records: list[dict[str, Any]], kernels_of: Callable[[dict[str, Any]], set[str]]) -> dict[str, Any]:
+def project_languages(
+    records: list[dict[str, Any]], kernels_of: Callable[[dict[str, Any]], set[str]]
+) -> dict[str, Any]:
     """The distinct projects of these workloads, and projects per runtime kernel. A project using
     several kernels counts under each."""
     per_project: dict[str, set[str]] = {}
@@ -383,8 +403,15 @@ def project_languages(records: list[dict[str, Any]], kernels_of: Callable[[dict[
 
 
 class UsageClient:
-    def __init__(self, base_url: str, api_key: str, ca_bundle: str = "", summary_cap: int = SUMMARY_CAP,
-                 api_v1_key: str = "", cache: SqliteCache | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        ca_bundle: str = "",
+        summary_cap: int = SUMMARY_CAP,
+        api_v1_key: str = "",
+        cache: SqliteCache | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.api_v1_key = api_v1_key
@@ -408,7 +435,9 @@ class UsageClient:
         if not self.base_url:
             raise ApiError(503, "CAI_HOST (or CDSW_DOMAIN) is not set.")
         url = f"{self.base_url}{path}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"})
+        req = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
+        )
         try:
             with urllib.request.urlopen(req, context=self._ssl, timeout=60) as resp:
                 return json.loads(resp.read() or b"{}")
@@ -426,8 +455,12 @@ class UsageClient:
         params: dict[str, Any] = {**usage_params(f), "page_size": size}
         data = self._get(with_token(params, token) if token else params)
         now = dt.datetime.now(dt.UTC)
-        return {"total": int(_num(data.get("total_count"))), "next_token": data.get("next_page_token") or None,
-                "size": size, "rows": [trim(r, now) for r in data.get("usage_response") or []]}
+        return {
+            "total": int(_num(data.get("total_count"))),
+            "next_token": data.get("next_page_token") or None,
+            "size": size,
+            "rows": [trim(r, now) for r in data.get("usage_response") or []],
+        }
 
     def _fetch_all(self, params: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
         """Records up to summary_cap, and the API's total_count."""
@@ -519,14 +552,17 @@ class UsageClient:
         def compute() -> dict[str, Any]:
             records, total = self._fetch_all(usage_params(f))
             return summarize(f, records, total, dt.datetime.now(dt.UTC))
+
         return self._cached(("summary", f), SUMMARY_TTL, compute)
 
     def allocated_now(self, f: UsageFilters) -> dict[str, Any]:
         """Resources held by workloads running now: the page's filters apart from dates and status."""
+
         def compute() -> dict[str, Any]:
             records, _ = self._fetch_all(usage_params(replace(f, status="running", date_from=None, date_to=None)))
             # the status filter matches substrings: keep exactly "running"
             return allocated_by_user([r for r in records if (r.get("status") or "").lower() == "running"])
+
         return self._cached(("allocated", replace(f, status=None, date_from=None, date_to=None)), SUMMARY_TTL, compute)
 
     def projects_overview(self, f: UsageFilters) -> dict[str, Any]:
@@ -546,14 +582,21 @@ class UsageClient:
                 def kernels_of(r: dict[str, Any]) -> set[str]:
                     k = by_workload.get(str(r.get("id")))
                     return {k} if k else set()
+
             else:
                 by_project: dict[str, list[str]] = langs["by_project"]
 
                 def kernels_of(r: dict[str, Any]) -> set[str]:
                     return set(by_project.get(owner_slug(r) or "", ()))
-            return {**project_languages(records, kernels_of), "all_projects": langs["all_projects"],
-                    "truncated": len(records) < total, "failed_lookups": langs["failed_lookups"],
-                    "source": langs["source"]}
+
+            return {
+                **project_languages(records, kernels_of),
+                "all_projects": langs["all_projects"],
+                "truncated": len(records) < total,
+                "failed_lookups": langs["failed_lookups"],
+                "source": langs["source"],
+            }
+
         return self._cached(("projects", f), SUMMARY_TTL, compute)
 
     def _language_map(self) -> dict[str, Any]:
@@ -564,11 +607,19 @@ class UsageClient:
         projects = self._list_all("/api/v2/projects", "projects", {"include_all_projects": "true"})
         if self.api_v1_key:
             by_workload, failed = self._kernels_by_workload()
-            return {"source": "workloads", "all_projects": len(projects), "by_workload": by_workload,
-                    "failed_lookups": failed}
+            return {
+                "source": "workloads",
+                "all_projects": len(projects),
+                "by_workload": by_workload,
+                "failed_lookups": failed,
+            }
         by_project, failed = self._kernels_by_project(projects)
-        return {"source": "applications and jobs", "all_projects": len(projects), "by_project": by_project,
-                "failed_lookups": failed}
+        return {
+            "source": "applications and jobs",
+            "all_projects": len(projects),
+            "by_project": by_project,
+            "failed_lookups": failed,
+        }
 
     def _kernels_by_workload(self) -> tuple[dict[str, str], int]:
         records, _ = self._fetch_all({"sort": "-created_at"})
@@ -578,8 +629,11 @@ class UsageClient:
 
         def kernels_of(url: str) -> dict[str, str]:
             try:
-                return {str(d["id"]): k for d in self._v1_list(url + "/dashboards")
-                        if d.get("id") is not None and (k := dashboard_kernel(d))}
+                return {
+                    str(d["id"]): k
+                    for d in self._v1_list(url + "/dashboards")
+                    if d.get("id") is not None and (k := dashboard_kernel(d))
+                }
             except ApiError as e:
                 cai_logger.warning("languages: %s", e)
                 failed[0] += 1
@@ -592,8 +646,10 @@ class UsageClient:
         return by_workload, failed[0]
 
     def _kernels_by_project(self, projects: list[dict[str, Any]]) -> tuple[dict[str, list[str]], int]:
-        kernels = {r.get("image_identifier"): r.get("kernel") or r.get("edition") or "(unnamed runtime)"
-                   for r in self._list_all("/api/v2/runtimes", "runtimes")}
+        kernels = {
+            r.get("image_identifier"): r.get("kernel") or r.get("edition") or "(unnamed runtime)"
+            for r in self._list_all("/api/v2/runtimes", "runtimes")
+        }
         failed = [0]
 
         def kernels_of(project: dict[str, Any]) -> list[str]:
@@ -613,8 +669,11 @@ class UsageClient:
 
         with ThreadPoolExecutor(PROJECT_THREADS) as pool:
             found = list(pool.map(kernels_of, projects))
-        by_project = {f"{(p.get('owner') or {}).get('username')}/{p.get('slug')}": ks
-                      for p, ks in zip(projects, found, strict=True) if ks}
+        by_project = {
+            f"{(p.get('owner') or {}).get('username')}/{p.get('slug')}": ks
+            for p, ks in zip(projects, found, strict=True)
+            if ks
+        }
         return by_project, failed[0]
 
     def _is_v1_project_url(self, url: Any) -> bool:
@@ -630,8 +689,10 @@ class UsageClient:
         auth = base64.b64encode(f"{self.api_v1_key}:".encode()).decode()
         items: list[dict[str, Any]] = []
         while True:
-            req = urllib.request.Request(f"{url}?limit={V1_PAGE_SIZE}&offset={len(items)}",
-                                         headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
+            req = urllib.request.Request(
+                f"{url}?limit={V1_PAGE_SIZE}&offset={len(items)}",
+                headers={"Authorization": f"Basic {auth}", "Accept": "application/json"},
+            )
             try:
                 with urllib.request.urlopen(req, context=self._ssl, timeout=60) as resp:
                     page = json.loads(resp.read() or b"[]")
@@ -648,11 +709,15 @@ class UsageClient:
 
     def options(self) -> dict[str, list[str]]:
         """Workload types and statuses seen in (up to summary_cap of) all records, for the dropdowns."""
+
         def compute() -> dict[str, list[str]]:
             records, _ = self._fetch_all({"sort": "-created_at"})
             starts = [t for t in (_parse_time(r.get("created_at")) for r in records) if t]
             oldest = min(starts).astimezone(dt.UTC).date() if starts else None
-            return {"types": sorted({r["workload_type"] for r in records if r.get("workload_type")}),
-                    "statuses": sorted({r["status"] for r in records if r.get("status")}),
-                    "months": month_list(oldest, dt.datetime.now(dt.UTC).date())}
+            return {
+                "types": sorted({r["workload_type"] for r in records if r.get("workload_type")}),
+                "statuses": sorted({r["status"] for r in records if r.get("status")}),
+                "months": month_list(oldest, dt.datetime.now(dt.UTC).date()),
+            }
+
         return self._cached("options", OPTIONS_TTL, compute)

@@ -20,12 +20,23 @@ V1_KEY = "v1testkey"  # the legacy API v1 key, sent as the Basic-auth user name
 
 def record(i: int, **over: Any) -> dict[str, Any]:
     rec = {
-        "id": f"w{i}", "name": f"Session {i}", "workload_type": "session", "status": "stopped",
-        "created_at": f"2026-12-{16 - i % 10:02d}T0{i % 10}:00:00.000000Z", "duration": "3600",
-        "cpu": 2, "memory": 4, "nvidia_gpu": 0, "creator": "ana", "group": "", "project_name": "Alpha",
+        "id": f"w{i}",
+        "name": f"Session {i}",
+        "workload_type": "session",
+        "status": "stopped",
+        "created_at": f"2026-12-{16 - i % 10:02d}T0{i % 10}:00:00.000000Z",
+        "duration": "3600",
+        "cpu": 2,
+        "memory": 4,
+        "nvidia_gpu": 0,
+        "creator": "ana",
+        "group": "",
+        "project_name": "Alpha",
         "creator_info": {"name": "Ana", "user_name": "ana", "html_url": "https://cai.example/ana"},
         "project_info": {"html_url": "https://cai.example/ana/alpha"},
-        "workload_url": f"https://cai.example/ana/alpha/sessions/w{i}", "message": "", "oom_killed": False,
+        "workload_url": f"https://cai.example/ana/alpha/sessions/w{i}",
+        "message": "",
+        "oom_killed": False,
         "k8s_info": {"k8s_exit_code": 0, "k8s_reason": "", "k8s_message": ""},
     }
     rec.update(over)
@@ -33,12 +44,21 @@ def record(i: int, **over: Any) -> dict[str, Any]:
 
 
 class FakeUsageApi:
-    def __init__(self, records: list[dict[str, Any]], projects: list[dict[str, Any]] | None = None,
-                 runtimes: list[dict[str, Any]] | None = None, apps: dict[str, list[dict[str, Any]]] | None = None,
-                 jobs: dict[str, list[dict[str, Any]]] | None = None, failing: set[str] | None = None,
-                 dashboards: dict[str, list[dict[str, Any]]] | None = None) -> None:
+    def __init__(
+        self,
+        records: list[dict[str, Any]],
+        projects: list[dict[str, Any]] | None = None,
+        runtimes: list[dict[str, Any]] | None = None,
+        apps: dict[str, list[dict[str, Any]]] | None = None,
+        jobs: dict[str, list[dict[str, Any]]] | None = None,
+        failing: set[str] | None = None,
+        dashboards: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> None:
         self.records = records
-        self.lists: dict[str, list[dict[str, Any]]] = {"/api/v2/projects": projects or [], "/api/v2/runtimes": runtimes or []}
+        self.lists: dict[str, list[dict[str, Any]]] = {
+            "/api/v2/projects": projects or [],
+            "/api/v2/runtimes": runtimes or [],
+        }
         for pid, items in (apps or {}).items():
             self.lists[f"/api/v2/projects/{pid}/applications"] = items
         for pid, items in (jobs or {}).items():
@@ -68,7 +88,7 @@ class FakeUsageApi:
                     items = api.lists.get(url.path, [])
                     start = int(q.get("page_token", "0"))
                     nxt = str(start + 2) if start + 2 < len(items) else ""
-                    return self._json(200, {key: items[start:start + 2], "next_page_token": nxt})
+                    return self._json(200, {key: items[start : start + 2], "next_page_token": nxt})
                 rows = api.records
                 for k, v in json.loads(q.get("search_filter", "{}")).items():
                     rows = [r for r in rows if str(v).lower() in str(r.get(k, "")).lower()]
@@ -78,7 +98,7 @@ class FakeUsageApi:
                     rows = [r for r in rows if lo <= r["created_at"][:19] <= hi]
                 start = int(q.get("page_token", "0"))
                 size = int(q.get("page_size", "10"))
-                page = rows[start:start + size]
+                page = rows[start : start + size]
                 nxt = str(start + size) if start + size < len(rows) else ""
                 self._json(200, {"usage_response": page, "total_count": str(len(rows)), "next_page_token": nxt})
 
@@ -93,8 +113,10 @@ class FakeUsageApi:
                 if not path.endswith("/dashboards") or project not in api.dashboards:
                     return self._json(404, {"message": "not found"})
                 items = api.dashboards[project]
-                offset, limit = int(q.get("offset", "0")), min(int(q.get("limit", "30")), 2)  # 2 a page: exercise paging
-                self._json(200, items[offset:offset + limit], {"x-total-count": str(len(items))})
+                offset, limit = int(q.get("offset", "0")), min(
+                    int(q.get("limit", "30")), 2
+                )  # 2 a page: exercise paging
+                self._json(200, items[offset : offset + limit], {"x-total-count": str(len(items))})
 
             def _json(self, status: int, obj: Any, headers: dict[str, str] | None = None) -> None:
                 body = json.dumps(obj).encode()

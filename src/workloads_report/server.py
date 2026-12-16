@@ -35,8 +35,7 @@ def setup_logging() -> None:
     """Log to stderr (CAI's application log). Level from WR_LOG_LEVEL, default INFO."""
     level = os.environ.get("WR_LOG_LEVEL", "INFO").upper()
     valid = level in logging.getLevelNamesMapping()
-    logging.basicConfig(level=level if valid else "INFO", format=LOG_FORMAT, datefmt=LOG_DATEFMT,
-                        stream=sys.stderr)
+    logging.basicConfig(level=level if valid else "INFO", format=LOG_FORMAT, datefmt=LOG_DATEFMT, stream=sys.stderr)
     if not valid:
         server_logger.warning("WR_LOG_LEVEL=%r is not a log level; using INFO", level)
 
@@ -93,7 +92,9 @@ def make_handler(usage: UsageClient) -> type[BaseHTTPRequestHandler]:
             if path == "health":  # liveness only: never calls CAI
                 return self._send(200, b"ok", "text/plain")
             if path in ("workloads", "sessions"):  # the page's addresses in the app it came from
-                return self._redirect(("../" if url.path.endswith("/") else "./") + (f"?{url.query}" if url.query else ""))
+                return self._redirect(
+                    ("../" if url.path.endswith("/") else "./") + (f"?{url.query}" if url.query else "")
+                )
             if path == "":
                 return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
             if path in STATIC_FILES:
@@ -141,8 +142,13 @@ def main() -> None:
         settings = Settings.from_env()
     except ConfigError as e:
         sys.exit(f"workloads-report: {e}")
-    usage = UsageClient(settings.cai_base_url, settings.cai_api_key, settings.cai_ca_bundle,
-                        api_v1_key=settings.cai_api_v1_key, cache=SqliteCache(settings.cache_db))
+    usage = UsageClient(
+        settings.cai_base_url,
+        settings.cai_api_key,
+        settings.cai_ca_bundle,
+        api_v1_key=settings.cai_api_v1_key,
+        cache=SqliteCache(settings.cache_db),
+    )
     server_logger.info("caching CAI API answers in %s", settings.cache_db)
     if not usage.configured:
         server_logger.warning("CAI_API_KEY is not set: the page will say so")
