@@ -76,6 +76,7 @@ Env:
 - `deploy/apps.json` (manifest; no secrets) and `deploy/app_launcher.py` (source only: `uv sync --frozen --no-dev --inexact`, then `uv run --frozen --no-sync workloads-report`, from `/home/cdsw/workloads-report`). The CAI project root is `/home/cdsw`, and this repo is a subfolder of it.
 - Secrets: `cai_apps.py set workloads-report CAI_API_KEY=@<chmod-600 file> CAI_API_V1_KEY=@<chmod-600 file> --restart`.
 - Run-as: a service account, the same as the sibling apps.
+- **State as of 2026-12-16:** app `workloads-report` is **running**, created from `deploy/apps.json` with `bypass_authentication: false`. `CAI_API_KEY` and `CAI_API_V1_KEY` were copied app-to-app from `event-monitor`, never printed (the v1 key is originally the CML Jobs Browser's `CML_API_V1_KEY`), and then removed from `event-monitor`. The SQLite cache file was moved here from `user-events-monitoring/.cache/`. Verified live: a signed-out `/` gets 302 to the CAI login; `/health` returns 200 with a Bearer token; it was served from the moved cache (0.02 s); languages come from workloads (69 projects, 50 with a language); `/workloads?…` redirects to `./?…`.
 - Deploying a code change: save the files, then `cai_apps.py restart workloads-report`.
 - Sibling projects `/home/cdsw/user-events-monitoring` (the events page) and `/home/cdsw/job-monitoring` follow the same conventions. job-monitoring's CLAUDE.md has the headless Chromium (Playwright) recipe used for UI checks.
 
