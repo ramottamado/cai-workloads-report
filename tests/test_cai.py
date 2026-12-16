@@ -264,9 +264,9 @@ def test_project_count_follows_the_filters_and_tells_same_names_apart():
                   "/api/v1/projects/bo/alpha": [{"id": "w2", "runtime": {"kernel": "R 4.5"}},
                                                 {"id": "w3", "runtime": {"kernel": "Python 3.12"}}]}
     fake = FakeUsageApi([], projects=[{"id": "a"}, {"id": "b"}], dashboards=dashboards)
-    # two projects called Alpha; w3 is from November
-    fake.records = [_in_project(record(1), 1, "ana", "alpha", fake.url), _in_project(record(2), 2, "bo", "alpha", fake.url),
-                    _in_project(record(3, created_at="2026-11-20T00:00:00Z"), 2, "bo", "alpha", fake.url)]
+    # two projects called Alpha with the same project_info.id (it isn't the project's); w3 is from November
+    fake.records = [_in_project(record(1), 1, "ana", "alpha", fake.url), _in_project(record(2), 1, "bo", "alpha", fake.url),
+                    _in_project(record(3, created_at="2026-11-20T00:00:00Z"), 1, "bo", "alpha", fake.url)]
     try:
         c = UsageClient(fake.url, KEY, api_v1_key=V1_KEY)
         every = c.projects_overview(ALL_TIME)

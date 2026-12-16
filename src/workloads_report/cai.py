@@ -317,11 +317,10 @@ def dashboard_kernel(d: dict[str, Any]) -> str | None:
 
 
 def project_key(rec: dict[str, Any]) -> str:
-    """A project, told apart from others of the same name: its id, else its API URL, else its name."""
-    info = rec.get("project_info") or {}
-    if info.get("id") is not None:
-        return f"id:{info['id']}"
-    return f"url:{info['url']}" if info.get("url") else f"name:{rec.get('project_name') or '(none)'}"
+    """A project, told apart from others of the same name: "<owner>/<slug>", else its name. Not
+    project_info.id: it repeats across projects (live, 44 projects with workloads gave 10 ids, 2026-12-16)."""
+    path = owner_slug(rec)
+    return f"path:{path}" if path else f"name:{rec.get('project_name') or '(none)'}"
 
 
 def owner_slug(rec: dict[str, Any]) -> str | None:
