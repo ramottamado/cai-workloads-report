@@ -60,7 +60,7 @@ def location(url: str) -> tuple[int, str | None]:
 def test_page_health_and_static(server):
     assert get(server + "/health") == (200, b"ok")
     status, body = get(server + "/")
-    assert status == 200 and b"<title>Workloads report" in body and b"static/workloads.js" in body
+    assert status == 200 and b"<title>Workloads Report" in body and b"static/workloads.js" in body
     for path in (
         "/static/common.js",
         "/static/workloads.js",
