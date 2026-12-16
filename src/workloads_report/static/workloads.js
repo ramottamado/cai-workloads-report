@@ -72,7 +72,7 @@ async function loadAll() {
   state.tokens = [null];
   state.index = 0;
   syncUrl();
-  await Promise.all([loadSummary(), loadPage(), loadAllocated()]);
+  await Promise.all([loadSummary(), loadPage(), loadAllocated(), loadProjects()]);
 }
 
 async function loadAllocated() {
@@ -84,8 +84,10 @@ async function loadAllocated() {
 }
 
 async function loadProjects() {
+  const filters = String(state.filters);
   try {
-    renderProjects(await getJson("api/workloads/projects"));
+    const o = await getJson("api/workloads/projects?" + filters);
+    if (filters === String(state.filters)) renderProjects(o); // drop an answer for filters since changed
   } catch (e) {
     $("k-projects").textContent = "–";
     const tbody = $("language-table");
@@ -220,7 +222,6 @@ async function refreshData() {
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
     loadOptions();
-    loadProjects();
     await loadAll();
   } catch (e) {
     showError("Could not refresh: " + e.message);
@@ -280,19 +281,29 @@ function renderAllocated(a) {
   barChart("chart-alloc-mem", names, a.by_user.map((u) => u.memory), true, "GiB");
 }
 
+// "in 2026-12" or "ever", and whether other filters narrow it
+function filterScope() {
+  const p = new URLSearchParams(state.filters);
+  const month = p.get("month");
+  const others = [...p.entries()].some(([k, v]) => k !== "month" && v && !(k === "type" && v === "all"));
+  return (month ? "in " + month : "ever") + (others ? " (filtered)" : "");
+}
+
 function renderProjects(o) {
+  const scope = filterScope();
   $("k-projects").textContent = o.projects.toLocaleString();
-  $("k-projects-note").textContent = `${o.with_runtime.toLocaleString()} with an application or job runtime`;
+  $("k-projects-note").textContent = `with workloads ${scope} · ${o.all_projects.toLocaleString()} projects in CAI` +
+    (o.truncated ? " · counted from the newest 5,000 workloads" : "");
   // a project using several languages counts under each, so Totals is the number of distinct projects
-  countTable($("language-table"), o.languages, o.with_runtime, "No application or job runtimes found");
+  countTable($("language-table"), o.languages, o.with_runtime, "No runtimes found");
   const none = o.projects - o.with_runtime;
   const fromWorkloads = o.source === "workloads";
   $("language-source").textContent = fromWorkloads
-    ? "all projects, from the runtimes their workloads ran on"
-    : "all projects, from their applications' and jobs' runtimes";
-  $("language-note").textContent = "A project counts under every language it uses. " + (fromWorkloads
-    ? `${none.toLocaleString()} projects have no workloads.`
-    : `${none.toLocaleString()} projects have no application or job runtime (sessions aren't counted: set CAI_API_V1_KEY to include them).`) +
+    ? `projects with workloads ${scope}, by the runtimes those workloads ran on`
+    : `projects with workloads ${scope}, by their applications' and jobs' runtimes today`;
+  $("language-note").textContent = "A project counts under every language it uses." + (!none ? "" : fromWorkloads
+    ? ` ${none.toLocaleString()} of these projects ran only workloads without a known runtime (such as models).`
+    : ` ${none.toLocaleString()} of these projects have no application or job runtime (sessions aren't counted: set CAI_API_V1_KEY to include them).`) +
     (o.failed_lookups ? ` ${o.failed_lookups} lookups failed.` : "");
 }
 
@@ -324,7 +335,6 @@ async function init() {
     return;
   }
   loadOptions();
-  loadProjects();
   loadAll();
 }
 

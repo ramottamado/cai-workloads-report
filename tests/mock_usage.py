@@ -2,7 +2,7 @@
 lists (two items a page, to exercise paging). Expects `Bearer testkey`.
 
 Records are newest first. search_filter workload_type/status match substrings, ignoring case, as
-the real API does; page_token is the offset as a string.
+the real API does; time_range_search_filter keeps created_at within min and max; page_token is the offset as a string.
 """
 
 from __future__ import annotations
@@ -72,6 +72,10 @@ class FakeUsageApi:
                 rows = api.records
                 for k, v in json.loads(q.get("search_filter", "{}")).items():
                     rows = [r for r in rows if str(v).lower() in str(r.get(k, "")).lower()]
+                span = json.loads(q.get("time_range_search_filter", "{}")).get("created_time")
+                if span:  # "YYYY-MM-DD HH:MM:SS" in UTC, compared as text with created_at
+                    lo, hi = (span[k].replace(" ", "T") for k in ("min", "max"))
+                    rows = [r for r in rows if lo <= r["created_at"][:19] <= hi]
                 start = int(q.get("page_token", "0"))
                 size = int(q.get("page_size", "10"))
                 page = rows[start:start + size]

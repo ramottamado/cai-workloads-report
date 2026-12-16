@@ -99,6 +99,15 @@ def test_page_follows_tokens_and_trims(api):
     assert api.requests[-1]["page_token"] == "5"
 
 
+def test_project_link_has_the_owner():
+    from workloads_report.cai import project_page
+    rec = record(1, project_info={"id": 7, "html_url": "https://cai.example/alpha",
+                                  "url": "https://cai.example/api/v1/projects/ana/alpha"})
+    assert project_page(rec) == "https://cai.example/ana/alpha"
+    assert project_page(record(1, project_info={"html_url": "https://cai.example/alpha"})) is None
+    assert project_page(record(1, project_info={"url": "javascript:x/api/v1/projects/a/b"})) is None
+
+
 def test_non_http_links_are_dropped(api):
     api.records[0]["workload_url"] = "javascript:alert(1)"
     row = UsageClient(api.url, KEY).page(UsageFilters(None, None, None), None, 25)["rows"][0]
@@ -181,22 +190,34 @@ def test_allocated_now_counts_only_running_and_ignores_dates(api):
     assert sent["status"] == "running" and "time_range_search_filter" not in api.requests[-1]
 
 
-def test_projects_overview_counts_projects_per_language():
+ALL_TIME = UsageFilters(None, None)
+
+
+def _in_project(rec: dict, pid: int, owner: str, slug: str, base: str = "https://cai.example") -> dict:
+    rec["project_info"] = {"id": pid, "url": f"{base}/api/v1/projects/{owner}/{slug}", "html_url": f"{base}/{slug}"}
+    return rec
+
+
+def test_projects_overview_without_v1_key_uses_app_and_job_runtimes():
     runtimes = [{"image_identifier": "img/py39", "kernel": "Python 3.9"}, {"image_identifier": "img/py310", "kernel": "Python 3.10"},
                 {"image_identifier": "img/r", "kernel": "R 4.5"}]
-    projects = [{"id": f"p{i}", "name": f"P{i}"} for i in range(5)]
+    projects = [{"id": f"p{i}", "name": f"P{i}", "slug": f"p{i}", "owner": {"username": "ana"}} for i in range(5)]
     apps = {"p0": [{"runtime_identifier": "img/py39"}, {"runtime_identifier": "img/py39"}],
             "p1": [{"runtime_identifier": "img/py310"}], "p3": [{"runtime_identifier": "img/gone"}]}
     jobs = {"p1": [{"runtime_identifier": "img/r"}], "p2": [{"runtime_identifier": "img/py39"}]}
-    fake = FakeUsageApi([], projects=projects, runtimes=runtimes, apps=apps, jobs=jobs,
+    # workloads in p0, p1 (twice) and p4 (no runtime); none in p2 or p3
+    recs = [_in_project(record(1), 10, "ana", "p0"), _in_project(record(2), 11, "ana", "p1"),
+            _in_project(record(3), 11, "ana", "p1"), _in_project(record(4), 14, "ana", "p4")]
+    fake = FakeUsageApi(recs, projects=projects, runtimes=runtimes, apps=apps, jobs=jobs,
                         failing={"/api/v2/projects/p4/jobs"})
     try:
-        o = UsageClient(fake.url, KEY).projects_overview()
+        o = UsageClient(fake.url, KEY).projects_overview(ALL_TIME)
     finally:
         fake.close()
-    assert (o["projects"], o["with_runtime"], o["failed_lookups"], o["source"]) == (5, 4, 1, "applications and jobs")
-    assert o["languages"] == [{"name": "Python 3.9", "count": 2}, {"name": "(runtime no longer listed)", "count": 1},
-                              {"name": "Python 3.10", "count": 1}, {"name": "R 4.5", "count": 1}]
+    assert (o["projects"], o["all_projects"], o["with_runtime"], o["failed_lookups"], o["source"]) == \
+        (3, 5, 2, 1, "applications and jobs")
+    assert o["languages"] == [{"name": "Python 3.10", "count": 1}, {"name": "Python 3.9", "count": 1},
+                              {"name": "R 4.5", "count": 1}]
 
 
 def test_dashboard_kernel():
@@ -209,30 +230,51 @@ def test_dashboard_kernel():
 
 def test_languages_from_every_workload_with_the_v1_key():
     from mock_usage import V1_KEY
-    dash = {"/api/v1/projects/ana/alpha": [{"runtime": {"kernel": "Python 3.12"}}] * 3 + [{"runtime": {"kernel": "R 4.5"}}],
-            "/api/v1/projects/bo/beta": [{"runtime": None, "kernel": "python3"}],
-            "/api/v1/projects/bo/broken": [{"runtime": {"kernel": "Python 3.9"}}]}
-    fake = FakeUsageApi([], projects=[{"id": f"p{i}"} for i in range(6)], dashboards=dash,
+
+    def dash(i: int, kernel: str | None, legacy: str | None = None) -> dict:
+        return {"id": f"w{i}", "runtime": {"kernel": kernel} if kernel else None, "kernel": legacy}
+    # w1, w2: alpha on Python 3.12 and R; w3: beta on a legacy engine; w4: broken (lookup fails)
+    dashboards = {"/api/v1/projects/ana/alpha": [dash(1, "Python 3.12"), dash(2, "R 4.5"), dash(90, "Julia"), dash(91, "Julia")],
+                  "/api/v1/projects/bo/beta": [dash(3, None, "python3")],
+                  "/api/v1/projects/bo/broken": [dash(4, "Python 3.9")]}
+    fake = FakeUsageApi([], projects=[{"id": f"p{i}"} for i in range(6)], dashboards=dashboards,
                         failing={"/api/v1/projects/bo/broken/dashboards"})
-    recs = [record(1), record(2), record(3), record(4), record(5)]
-    recs[0]["project_info"]["url"] = f"{fake.url}/api/v1/projects/ana/alpha"
-    recs[1]["project_info"]["url"] = f"{fake.url}/api/v1/projects/ana/alpha"  # same project: one call
-    recs[2]["project_info"]["url"] = f"{fake.url}/api/v1/projects/bo/beta"
-    recs[3]["project_info"]["url"] = f"{fake.url}/api/v1/projects/bo/broken"
-    recs[4]["project_info"]["url"] = "https://elsewhere.example/api/v1/projects/eve/x"  # never gets the key
+    recs = [_in_project(record(1), 1, "ana", "alpha", fake.url), _in_project(record(2), 1, "ana", "alpha", fake.url),
+            _in_project(record(3), 2, "bo", "beta", fake.url), _in_project(record(4), 3, "bo", "broken", fake.url),
+            _in_project(record(5), 4, "eve", "x", "https://elsewhere.example")]  # never gets the key
     fake.records = recs
     try:
-        o = UsageClient(fake.url, KEY, api_v1_key=V1_KEY).projects_overview()
+        o = UsageClient(fake.url, KEY, api_v1_key=V1_KEY).projects_overview(ALL_TIME)
         calls = sorted(fake.v1_requests)
     finally:
         fake.close()
-    assert o["source"] == "workloads" and o["projects"] == 6
+    assert o["source"] == "workloads" and (o["projects"], o["all_projects"]) == (4, 6)
     assert (o["with_runtime"], o["failed_lookups"]) == (2, 1)
+    # Julia ran in alpha, but not in these workloads
     assert o["languages"] == [{"name": "Engine: python3", "count": 1}, {"name": "Python 3.12", "count": 1},
                               {"name": "R 4.5", "count": 1}]
     # alpha's 4 dashboards come in pages of 2; no call to the other host
     assert calls.count("/api/v1/projects/ana/alpha/dashboards") == 2
     assert not any("eve" in c for c in calls)
+
+
+def test_project_count_follows_the_filters_and_tells_same_names_apart():
+    from mock_usage import V1_KEY
+    dashboards = {"/api/v1/projects/ana/alpha": [{"id": "w1", "runtime": {"kernel": "Python 3.12"}}],
+                  "/api/v1/projects/bo/alpha": [{"id": "w2", "runtime": {"kernel": "R 4.5"}},
+                                                {"id": "w3", "runtime": {"kernel": "Python 3.12"}}]}
+    fake = FakeUsageApi([], projects=[{"id": "a"}, {"id": "b"}], dashboards=dashboards)
+    # two projects called Alpha; w3 is from November
+    fake.records = [_in_project(record(1), 1, "ana", "alpha", fake.url), _in_project(record(2), 2, "bo", "alpha", fake.url),
+                    _in_project(record(3, created_at="2026-11-20T00:00:00Z"), 2, "bo", "alpha", fake.url)]
+    try:
+        c = UsageClient(fake.url, KEY, api_v1_key=V1_KEY)
+        every = c.projects_overview(ALL_TIME)
+        nov = c.projects_overview(UsageFilters(dt.date(2026, 11, 1), dt.date(2026, 11, 30)))
+    finally:
+        fake.close()
+    assert (every["projects"], every["languages"]) == (2, [{"name": "Python 3.12", "count": 2}, {"name": "R 4.5", "count": 1}])
+    assert (nov["projects"], nov["all_projects"], nov["languages"]) == (1, 2, [{"name": "Python 3.12", "count": 1}])
 
 
 def test_v1_key_is_only_sent_to_this_cai():

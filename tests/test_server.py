@@ -86,7 +86,8 @@ def test_workloads_routes(server):
     assert json.loads(get(server + "/api/workloads/options")[1])["types"] == ["session"]
     assert set(json.loads(get(server + "/api/workloads/allocated")[1])) == {
         "running", "cpu", "memory", "users", "by_user", "fetched_at"}
-    assert json.loads(get(server + "/api/workloads/projects")[1])["projects"] == 0
+    assert json.loads(get(server + "/api/workloads/projects")[1])["projects"] == 1
+    assert json.loads(get(server + "/api/workloads/projects?month=2026-01")[1])["projects"] == 0
     status, body = get(server + "/api/workloads?size=7")
     assert status == 400 and "size" in json.loads(body)["error"]
 

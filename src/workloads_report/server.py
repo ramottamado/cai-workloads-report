@@ -110,7 +110,7 @@ def make_handler(usage: UsageClient) -> type[BaseHTTPRequestHandler]:
                 if path == "api/workloads/allocated":
                     return self._json(200, usage.allocated_now(parse_usage_filters(qs)))
                 if path == "api/workloads/projects":
-                    return self._json(200, usage.projects_overview())
+                    return self._json(200, usage.projects_overview(parse_usage_filters(qs)))
                 if path == "api/workloads/options":
                     return self._json(200, usage.options())
             except FilterError as e:

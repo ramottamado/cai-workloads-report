@@ -31,6 +31,7 @@ import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from collections.abc import Callable
 from typing import Any
 
 from .cache import SqliteCache
@@ -173,10 +174,20 @@ def _http_url(value: Any) -> str | None:
     return value if isinstance(value, str) and value.startswith(("https://", "http://")) else None
 
 
+def project_page(rec: dict[str, Any]) -> str | None:
+    """The project's page, https://<cai>/<owner>/<slug>. Not project_info.html_url: CAI gives
+    https://<cai>/<slug> there, without the owner, which leads nowhere (checked 2026-12-16)."""
+    info = rec.get("project_info") or {}
+    path = owner_slug(rec)
+    if path:
+        u = urllib.parse.urlparse(info["url"])
+        return _http_url(f"{u.scheme}://{u.netloc}/{path}")
+    return None
+
+
 def trim(rec: dict[str, Any], now: dt.datetime) -> dict[str, Any]:
     """The fields the table shows."""
     creator = rec.get("creator_info") or {}
-    project = rec.get("project_info") or {}
     k8s = rec.get("k8s_info") or {}
     return {
         "id": rec.get("id"),
@@ -192,7 +203,7 @@ def trim(rec: dict[str, Any], now: dt.datetime) -> dict[str, Any]:
         "creator_name": creator.get("name"),
         "creator_url": _http_url(creator.get("html_url")),
         "project_name": rec.get("project_name"),
-        "project_url": _http_url(project.get("html_url")),
+        "project_url": project_page(rec),
         "workload_url": _http_url(rec.get("workload_url")),
         "message": rec.get("message") or None,
         "oom_killed": bool(rec.get("oom_killed")),
@@ -305,12 +316,34 @@ def dashboard_kernel(d: dict[str, Any]) -> str | None:
     return f"Engine: {d['kernel']}" if d.get("kernel") else None
 
 
-def project_languages(total_projects: int, kernels_of: list[set[str]]) -> dict[str, Any]:
-    """Projects per runtime kernel. A project using several kernels counts under each."""
-    per = Counter(k for ks in kernels_of for k in ks)
+def project_key(rec: dict[str, Any]) -> str:
+    """A project, told apart from others of the same name: its id, else its API URL, else its name."""
+    info = rec.get("project_info") or {}
+    if info.get("id") is not None:
+        return f"id:{info['id']}"
+    return f"url:{info['url']}" if info.get("url") else f"name:{rec.get('project_name') or '(none)'}"
+
+
+def owner_slug(rec: dict[str, Any]) -> str | None:
+    """"<owner>/<slug>" of a usage record's project, from project_info.url (…/api/v1/projects/<owner>/<slug>);
+    html_url holds only the slug."""
+    url = (rec.get("project_info") or {}).get("url")
+    if not isinstance(url, str) or "/api/v1/projects/" not in url:
+        return None
+    parts = urllib.parse.urlparse(url).path.split("/api/v1/projects/", 1)[1].strip("/").split("/")
+    return "/".join(parts) if len(parts) == 2 and all(parts) else None
+
+
+def project_languages(records: list[dict[str, Any]], kernels_of: Callable[[dict[str, Any]], set[str]]) -> dict[str, Any]:
+    """The distinct projects of these workloads, and projects per runtime kernel. A project using
+    several kernels counts under each."""
+    per_project: dict[str, set[str]] = {}
+    for r in records:
+        per_project.setdefault(project_key(r), set()).update(kernels_of(r))
+    per = Counter(k for ks in per_project.values() for k in ks)
     return {
-        "projects": total_projects,
-        "with_runtime": sum(1 for ks in kernels_of if ks),
+        "projects": len(per_project),
+        "with_runtime": sum(1 for ks in per_project.values() if ks),
         "languages": [{"name": k, "count": v} for k, v in sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))],
     }
 
@@ -462,48 +495,74 @@ class UsageClient:
             return allocated_by_user([r for r in records if (r.get("status") or "").lower() == "running"])
         return self._cached(("allocated", replace(f, status=None, date_from=None, date_to=None)), SUMMARY_TTL, compute)
 
-    def projects_overview(self) -> dict[str, Any]:
-        """Number of projects, and projects per language. Not filtered; cached 600 s.
+    def projects_overview(self, f: UsageFilters) -> dict[str, Any]:
+        """The projects of the workloads matching f (all filters, month included), and projects per
+        language among them. Cached like the summary; the languages come from _language_map().
 
-        With the v1 key: the runtime kernel of every workload (sessions, application and job runs),
-        from GET <project_info.url>/dashboards for each project in the usage records, one call per
-        project. Without it: the runtimes of each project's applications and jobs (API v2), because
-        v2 gives none for sessions."""
+        With the v1 key a workload's language is the runtime it ran on, so it follows the month.
+        Without it a project's languages are the runtimes of its applications and jobs now (API v2
+        gives none for sessions), whatever the month."""
+        langs = self._cached("languages", OPTIONS_TTL, self._language_map)
+
         def compute() -> dict[str, Any]:
-            total = len(self._list_all("/api/v2/projects", "projects", {"include_all_projects": "true"}))
-            if self.api_v1_key:
-                found, failed = self._languages_from_workloads()
-                source = "workloads"
-            else:
-                found, failed = self._languages_from_apps_and_jobs()
-                source = "applications and jobs"
-            return {**project_languages(total, found), "failed_lookups": failed, "source": source}
-        return self._cached("projects", OPTIONS_TTL, compute)
+            records, total = self._fetch_all(usage_params(f))
+            if langs["source"] == "workloads":
+                by_workload: dict[str, str] = langs["by_workload"]
 
-    def _languages_from_workloads(self) -> tuple[list[set[str]], int]:
+                def kernels_of(r: dict[str, Any]) -> set[str]:
+                    k = by_workload.get(str(r.get("id")))
+                    return {k} if k else set()
+            else:
+                by_project: dict[str, list[str]] = langs["by_project"]
+
+                def kernels_of(r: dict[str, Any]) -> set[str]:
+                    return set(by_project.get(owner_slug(r) or "", ()))
+            return {**project_languages(records, kernels_of), "all_projects": langs["all_projects"],
+                    "truncated": len(records) < total, "failed_lookups": langs["failed_lookups"],
+                    "source": langs["source"]}
+        return self._cached(("projects", f), SUMMARY_TTL, compute)
+
+    def _language_map(self) -> dict[str, Any]:
+        """Not filtered; cached 600 s. The number of projects in CAI, and either (v1 key) the runtime
+        kernel of every workload by id, from GET <project_info.url>/dashboards for each project in
+        the usage records, one call per project; or (no v1 key) the kernels of each project's
+        applications and jobs (API v2) by "<owner>/<slug>"."""
+        projects = self._list_all("/api/v2/projects", "projects", {"include_all_projects": "true"})
+        if self.api_v1_key:
+            by_workload, failed = self._kernels_by_workload()
+            return {"source": "workloads", "all_projects": len(projects), "by_workload": by_workload,
+                    "failed_lookups": failed}
+        by_project, failed = self._kernels_by_project(projects)
+        return {"source": "applications and jobs", "all_projects": len(projects), "by_project": by_project,
+                "failed_lookups": failed}
+
+    def _kernels_by_workload(self) -> tuple[dict[str, str], int]:
         records, _ = self._fetch_all({"sort": "-created_at"})
         found_urls = ((r.get("project_info") or {}).get("url") for r in records)
         urls: list[str] = sorted({u for u in found_urls if isinstance(u, str) and self._is_v1_project_url(u)})
         failed = [0]
 
-        def kernels_of(url: str) -> set[str]:
+        def kernels_of(url: str) -> dict[str, str]:
             try:
-                return {k for d in self._v1_list(url + "/dashboards") if (k := dashboard_kernel(d))}
+                return {str(d["id"]): k for d in self._v1_list(url + "/dashboards")
+                        if d.get("id") is not None and (k := dashboard_kernel(d))}
             except ApiError as e:
                 cai_logger.warning("languages: %s", e)
                 failed[0] += 1
-                return set()
+                return {}
 
+        by_workload: dict[str, str] = {}
         with ThreadPoolExecutor(PROJECT_THREADS) as pool:
-            return list(pool.map(kernels_of, urls)), failed[0]
+            for found in pool.map(kernels_of, urls):
+                by_workload.update(found)
+        return by_workload, failed[0]
 
-    def _languages_from_apps_and_jobs(self) -> tuple[list[set[str]], int]:
-        projects = self._list_all("/api/v2/projects", "projects", {"include_all_projects": "true"})
+    def _kernels_by_project(self, projects: list[dict[str, Any]]) -> tuple[dict[str, list[str]], int]:
         kernels = {r.get("image_identifier"): r.get("kernel") or r.get("edition") or "(unnamed runtime)"
                    for r in self._list_all("/api/v2/runtimes", "runtimes")}
         failed = [0]
 
-        def kernels_of(project: dict[str, Any]) -> set[str]:
+        def kernels_of(project: dict[str, Any]) -> list[str]:
             found: set[str] = set()
             pid = urllib.parse.quote(str(project.get("id")), safe="")
             for kind in ("applications", "jobs"):
@@ -516,10 +575,13 @@ class UsageClient:
                     rid = it.get("runtime_identifier")
                     if rid:
                         found.add(kernels.get(rid) or "(runtime no longer listed)")
-            return found
+            return sorted(found)
 
         with ThreadPoolExecutor(PROJECT_THREADS) as pool:
-            return list(pool.map(kernels_of, projects)), failed[0]
+            found = list(pool.map(kernels_of, projects))
+        by_project = {f"{(p.get('owner') or {}).get('username')}/{p.get('slug')}": ks
+                      for p, ks in zip(projects, found, strict=True) if ks}
+        return by_project, failed[0]
 
     def _is_v1_project_url(self, url: Any) -> bool:
         """Only URLs on our own CAI host get the v1 key."""
