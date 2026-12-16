@@ -276,9 +276,56 @@ function renderStatusTable(byStatus) {
 function renderAllocated(a) {
   $("alloc-label").textContent = `${a.running.toLocaleString()} running workloads hold ${fmtNum(a.cpu, 2)} vCPU and ` +
     `${fmtNum(a.memory, 2)} GiB across ${a.users} users` + (a.by_user.length < a.users ? ` (top ${a.by_user.length} shown)` : "");
-  const names = a.by_user.map((u) => u.name);
-  barChart("chart-alloc-cpu", names, a.by_user.map((u) => u.cpu), true, "vCPU");
-  barChart("chart-alloc-mem", names, a.by_user.map((u) => u.memory), true, "GiB");
+  allocChart(a);
+}
+
+// vCPU and memory are different units, so instead of two axes each bar is the user's share of the
+// total allocated now (all running workloads, not only the users shown); the tooltip gives the amounts
+function allocChart(a) {
+  const users = a.by_user;
+  $("alloc-box").style.height = Math.max(160, 48 + users.length * 34) + "px";
+  const share = (v, total) => (total > 0 ? (100 * v) / total : 0);
+  const series = [
+    { label: "vCPU", key: "cpu", total: a.cpu, unit: "vCPU", color: CATEGORICAL[0] },
+    { label: "Memory", key: "memory", total: a.memory, unit: "GiB", color: CATEGORICAL[1] },
+  ];
+  drawChart("chart-alloc", {
+    type: "bar",
+    data: {
+      labels: users.map((u) => u.name),
+      datasets: series.map((s) => ({
+        label: s.label, data: users.map((u) => share(u[s.key], s.total)), backgroundColor: s.color,
+        borderRadius: 4, borderSkipped: "start", maxBarThickness: 14, categoryPercentage: 0.8, barPercentage: 0.85,
+      })),
+    },
+    options: {
+      indexAxis: "y",
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: "index", axis: "y", intersect: false }, // hover a user: both bars in one tooltip
+      plugins: {
+        legend: { position: "top", align: "start", labels: { boxWidth: 12, boxHeight: 12 } },
+        tooltip: {
+          callbacks: {
+            title: (items) => {
+              const u = users[items[0].dataIndex];
+              return `${u.name} · ${u.workloads.toLocaleString()} running workload${u.workloads === 1 ? "" : "s"}`;
+            },
+            label: (item) => {
+              const s = series[item.datasetIndex];
+              const u = users[item.dataIndex];
+              return ` ${s.label}: ${fmtNum(u[s.key], 2)} ${s.unit} (${fmtNum(item.raw, 1)}% of ${fmtNum(s.total, 2)})`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: { beginAtZero: true, suggestedMax: 10, grid: { color: "rgba(0,0,0,.08)" },
+             ticks: { callback: (v) => v + "%" }, title: { display: true, text: "Share of all allocated now" } },
+        y: { grid: { display: false }, ticks: { autoSkip: false } },
+      },
+    },
+  });
 }
 
 // "in 2026-12" or "ever", and whether other filters narrow it

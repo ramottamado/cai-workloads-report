@@ -158,16 +158,11 @@
     <div class="col-12">
       <div class="card h-100">
         <div class="card-header py-2 d-flex align-items-baseline gap-2 flex-wrap">
-          <span class="fw-semibold">Allocated now, per user</span>
+          <span class="fw-semibold">Allocated now, share per user</span>
           <span class="small text-body-secondary" id="alloc-label">running workloads, whatever their start date</span>
         </div>
         <div class="card-body">
-          <div class="row g-3">
-            <div class="col-12 col-lg-6"><div class="small fw-semibold mb-1">vCPU</div>
-              <div class="chart-box chart-box-tall"><canvas id="chart-alloc-cpu" aria-label="vCPU allocated now per user" role="img"></canvas></div></div>
-            <div class="col-12 col-lg-6"><div class="small fw-semibold mb-1">Memory (GiB)</div>
-              <div class="chart-box chart-box-tall"><canvas id="chart-alloc-mem" aria-label="Memory allocated now per user" role="img"></canvas></div></div>
-          </div>
+          <div class="chart-box chart-box-tall" id="alloc-box"><canvas id="chart-alloc" aria-label="Each user's share of the vCPU and memory allocated now" role="img"></canvas></div>
         </div>
       </div>
     </div>
