@@ -105,11 +105,16 @@ def test_workloads_routes(server):
     assert json.loads(get(server + "/api/workloads/projects?month=2026-01")[1])["projects"] == 0
     status, body = get(server + "/api/workloads?size=7")
     assert status == 400 and "size" in json.loads(body)["error"]
+    status, body = get(server + "/api/workloads/summary?tz=../../etc/passwd")
+    assert status == 400 and "time zone" in json.loads(body)["error"]
+    assert get(server + "/api/workloads/options?tz=Asia/Jakarta")[0] == 200
 
 
-def test_refresh_is_post_only_and_rate_limited(server):
-    assert json.loads(post(server + "/api/workloads/refresh")[1])["ok"] is True
-    assert post(server + "/api/workloads/refresh")[0] == 429
+def test_refresh_is_post_only(server):
+    get(server + "/api/workloads/summary")  # the first sync
+    assert json.loads(post(server + "/api/workloads/refresh")[1])["skipped"] is True  # synced just now
+    status, body = post(server + "/api/workloads/refresh?all=1")
+    assert status == 429 and "min" in json.loads(body)["error"]  # everything was read just now
     assert get(server + "/api/workloads/refresh")[0] == 404
     assert post(server + "/api/workloads")[0] == 404
 

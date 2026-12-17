@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .cai import iso, num, parse_time
-from .filters import Filters, next_month
+from .filters import Filters, local_midnight, next_month
 
 MEMORY = ":memory:"
 # a workload in one of these may still change (status, duration), so a sync reads it again
@@ -126,9 +126,9 @@ def where(f: Filters, *, month: bool = True, status: bool = True) -> tuple[str, 
         sql.append(f"instr(lower({column}), lower(?)) > 0")
         args.append(value)
 
-    if month and f.date_from and f.date_to:
+    if month and f.date_from and f.date_to:  # the month in the viewer's time zone, as UTC bounds
         sql.append("created_at >= ? AND created_at < ?")
-        args += [f"{f.date_from.isoformat()}T00:00:00Z", f"{next_month(f.date_to).isoformat()}T00:00:00Z"]
+        args += [iso(local_midnight(f.date_from, f.tz)), iso(local_midnight(next_month(f.date_to), f.tz))]
     if f.type:
         contains("type", f.type)
     if status and f.status:
@@ -193,6 +193,18 @@ class WorkloadStore:
             self._db.execute("DELETE FROM workloads WHERE source = ?", (source,))
         return self.upsert(rows)
 
+    def delete_missing(self, source: str, keep: Iterable[str]) -> int:
+        """Delete the rows of source whose id is not in keep; returns how many."""
+        with self._lock, self._db:
+            self._db.execute("CREATE TEMP TABLE IF NOT EXISTS keep_ids (id TEXT PRIMARY KEY)")
+            self._db.execute("DELETE FROM keep_ids")
+            self._db.executemany("INSERT OR IGNORE INTO keep_ids (id) VALUES (?)", ((i,) for i in keep))
+            n = self._db.execute(
+                "DELETE FROM workloads WHERE source = ? AND id NOT IN (SELECT id FROM keep_ids)", (source,)
+            ).rowcount
+            self._db.execute("DELETE FROM keep_ids")
+        return n
+
     def add_oom(self, items: Iterable[tuple[str, str]]) -> None:
         """Workloads (id, message) killed for running out of memory. Kept apart from the
         workloads, so a workload read again keeps its mark."""
@@ -252,9 +264,11 @@ class WorkloadStore:
             row = self._db.execute("SELECT min(created_at) FROM workloads").fetchone()
         return parse_time(row[0]) if row and row[0] else None
 
-    def count(self) -> int:
+    def count(self, source: str | None = None) -> int:
         with self._lock:
-            return self._db.execute("SELECT count(*) FROM workloads").fetchone()[0]
+            if source is None:
+                return self._db.execute("SELECT count(*) FROM workloads").fetchone()[0]
+            return self._db.execute("SELECT count(*) FROM workloads WHERE source = ?", (source,)).fetchone()[0]
 
     def close(self) -> None:
         with self._lock:

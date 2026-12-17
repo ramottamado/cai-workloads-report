@@ -10,7 +10,11 @@ Sync:
   (less OVERLAP); each older day that has a workload that may still change (running, pending, ...);
   every model (usage API); the failed workloads since the newest one seen (usage API, for OOM
   kills); and, every PROJECTS_TTL, the number of projects.
-- "Refresh data" (refresh()) runs a sync now, at most once per REFRESH_MIN_INTERVAL.
+- "Refresh data" (refresh()) runs a sync now, unless the store was synced less than
+  REFRESH_MIN_INTERVAL ago (then it answers at once: already up to date).
+- "Fetch all" (refresh(fetch_all=True)) reads everything again over the stored rows, so the page
+  keeps answering from them meanwhile and a failure leaves them as they were; at the end it deletes
+  the export rows CAI no longer lists. At most once per FETCH_ALL_MIN_INTERVAL (kept in the store).
 """
 
 from __future__ import annotations
@@ -18,8 +22,8 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import logging
+import math
 import threading
-import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -27,13 +31,15 @@ from pathlib import Path
 from typing import Any
 
 from .cai import ApiError, CaiApi, iso, num, parse_time
-from .filters import Filters, month_list, next_month, timeline
+from .filters import Filters, month_list, next_month, timeline, zone
 from .store import WorkloadStore, from_export, from_usage
 
 logger = logging.getLogger("workloads_report.report")
 
 SYNC_TTL = 60.0  # seconds before a request starts a background sync
-REFRESH_MIN_INTERVAL = 30.0  # "Refresh data" at most once per 30 s
+REFRESH_MIN_INTERVAL = 30.0  # "Refresh data" skips a store synced less than 30 s ago
+FETCH_ALL_MIN_INTERVAL = 600.0  # "Fetch all" at most once per 10 minutes
+KEEP_AT_LEAST = 0.5  # "Fetch all" deletes nothing if it saw fewer than half the stored export rows
 PROJECTS_TTL = 600.0  # seconds between counts of the projects
 OVERLAP = dt.timedelta(days=1)  # an incremental sync reads again the last day it has
 EMPTY_MONTHS_STOP = 12  # a full fetch stops after this many empty months in a row
@@ -86,11 +92,13 @@ def summarize(f: Filters, rows: list[dict[str, Any]], now: dt.datetime) -> dict[
     mem_proj: defaultdict[str, float] = defaultdict(float)
     requested: dict[str, dict[str, float]] = {}
     cpu_h = mem_h = gpu_h = 0.0
+    tz = zone(f.tz)
     for r in rows:
         hours = seconds(r, now) / 3600
         cpu, mem = r["cpu"] * hours, r["memory"] * hours
-        day = r["created_at"][:10]  # a workload's hours count on the day it started (UTC)
-        d = dt.date.fromisoformat(day)
+        # a workload's hours count on the day it started, in the viewer's time zone
+        started = parse_time(r["created_at"])
+        d = started.astimezone(tz).date() if started else dt.date.fromisoformat(r["created_at"][:10])
         days[d] += 1
         cpu_days[d] += cpu
         mem_days[d] += mem
@@ -224,8 +232,11 @@ class WorkloadsService:
         self._now = now
         self._lock = threading.Lock()
         self._sync: Future[dict[str, Any]] | None = None
+        self._fetch_all: Future[dict[str, Any]] | None = None
         self._last_attempt: dt.datetime | None = None  # a failing background sync is retried after sync_ttl
-        self._last_refresh = float("-inf")
+        # when a refresh of each kind last failed: a failed one leaves synced_at as it was, so this
+        # keeps the buttons from calling CAI more than once per REFRESH_MIN_INTERVAL meanwhile
+        self._failed_refresh: dict[bool, dt.datetime] = {}
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cai-sync")
         self._answers: dict[Any, dict[str, Any]] = {}
         self._answers_of: str | None = None  # the synced_at the answers were computed from
@@ -241,17 +252,22 @@ class WorkloadsService:
             return None
         return parse_time(self.store.meta("synced_at"))
 
-    def _start_sync(self) -> Future[dict[str, Any]]:
-        """The sync already running, or a new one (one at a time)."""
+    def _start_sync(self, fetch_all: bool = False) -> Future[dict[str, Any]]:
+        """The sync already running, or a new one (one at a time). A fetch-all is queued behind a
+        running sync, and later syncs join it."""
         with self._lock:
+            if fetch_all:
+                if self._fetch_all is None or self._fetch_all.done():
+                    self._fetch_all = self._sync = self._pool.submit(self._run_sync, True)
+                return self._fetch_all
             if self._sync is None or self._sync.done():
                 self._last_attempt = self._now()
                 self._sync = self._pool.submit(self._run_sync)
             return self._sync
 
-    def _run_sync(self) -> dict[str, Any]:
+    def _run_sync(self, fetch_all: bool = False) -> dict[str, Any]:
         try:
-            return self.sync()
+            return self.sync(fetch_all)
         except Exception as e:
             logger.warning("sync failed: %s", e)
             raise
@@ -270,16 +286,30 @@ class WorkloadsService:
         ):
             self._start_sync()
 
-    def _export(self, start: dt.datetime, end: dt.datetime) -> int:
-        return self.store.upsert(r for r in map(from_export, self.api.export(start, end)) if r)
+    def _export(self, start: dt.datetime, end: dt.datetime, seen: set[str] | None = None) -> int:
+        rows = [r for r in map(from_export, self.api.export(start, end)) if r]
+        if seen is not None:
+            seen.update(r["id"] for r in rows)
+        return self.store.upsert(rows)
 
-    def sync(self) -> dict[str, Any]:
-        """Bring the store up to date with CAI; full the first time and after a code change."""
+    def sync(self, fetch_all: bool = False) -> dict[str, Any]:
+        """Bring the store up to date with CAI: everything the first time, after a code change
+        (into an emptied store) and when fetch_all (over the stored rows); else what is new."""
         now = self._now()
-        full = self._synced_at() is None
-        if full:
+        reset = self._synced_at() is None
+        full = reset or fetch_all
+        removed = 0
+        if reset:
             self.store.reset(STORE_VERSION)
-            rows = self._backfill(now)
+        if full:
+            seen: set[str] = set()
+            stored = self.store.count("export")
+            rows = self._backfill(now, seen)
+            if not reset:
+                if len(seen) >= KEEP_AT_LEAST * stored:
+                    removed = self.store.delete_missing("export", seen)
+                else:  # an export that suddenly lists far fewer workloads: keep them rather than trust it
+                    logger.warning("fetch all: saw %d of %d stored workloads; deleted none", len(seen), stored)
         else:
             newest = self.store.newest("export") or now
             start = newest - OVERLAP
@@ -291,16 +321,16 @@ class WorkloadsService:
         models = self.store.replace_source(
             "usage", (m for m in map(from_usage, self.api.usage({"workload_type": "model"})) if m)
         )
-        oom = self._sync_failed()
+        oom = self._sync_failed(everything=full)
         counted = parse_time(self.store.meta("projects_at"))  # None after a reset
-        if counted is None or (now - counted).total_seconds() >= PROJECTS_TTL:
+        if full or counted is None or (now - counted).total_seconds() >= PROJECTS_TTL:
             self.store.set_meta(all_projects=str(self.api.count_projects()), projects_at=iso(now))
-        self.store.set_meta(synced_at=iso(now))
-        result = {"full": full, "rows": rows, "models": models, "oom_killed": oom}
+        self.store.set_meta(synced_at=iso(now), **({"fetched_all_at": iso(now)} if full else {}))
+        result = {"full": full, "rows": rows, "removed": removed, "models": models, "oom_killed": oom}
         logger.info("sync: %s", result)
         return result
 
-    def _backfill(self, now: dt.datetime) -> int:
+    def _backfill(self, now: dt.datetime, seen: set[str]) -> int:
         """Every workload of the export, a month at a time, newest first."""
         rows, empty = 0, 0
         this_month = first = dt.date(now.year, now.month, 1)
@@ -309,15 +339,15 @@ class WorkloadsService:
                 break
             start = dt.datetime.combine(first, dt.time(), dt.UTC)
             end = dt.datetime.combine(next_month(first), dt.time(), dt.UTC) - dt.timedelta(seconds=1)
-            n = self._export(start, now + OVERLAP if first == this_month else end)
+            n = self._export(start, now + OVERLAP if first == this_month else end, seen)
             rows += n
             empty = 0 if n else empty + 1
             first = dt.date(first.year - 1, 12, 1) if first.month == 1 else dt.date(first.year, first.month - 1, 1)
         return rows
 
-    def _sync_failed(self) -> int:
-        """OOM kills: the usage API's failed workloads since the newest one seen (all the first time)."""
-        seen = parse_time(self.store.meta("failed_newest"))
+    def _sync_failed(self, everything: bool = False) -> int:
+        """OOM kills: the usage API's failed workloads since the newest one seen, or all of them."""
+        seen = None if everything else parse_time(self.store.meta("failed_newest"))
         failed = self.api.usage({"status": "failed"}, seen - OVERLAP if seen else None)
         oom = [(str(r["id"]), str(r.get("message") or "")) for r in failed if r.get("oom_killed") and r.get("id")]
         self.store.add_oom(oom)
@@ -326,16 +356,35 @@ class WorkloadsService:
             self.store.set_meta(failed_newest=iso(max([*starts, *([seen] if seen else [])])))
         return len(oom)
 
-    def refresh(self) -> dict[str, Any]:
-        """Sync now (at most once per REFRESH_MIN_INTERVAL; sooner answers 429)."""
+    def refresh(self, fetch_all: bool = False) -> dict[str, Any]:
+        """Sync now and wait for it. A plain refresh of a store synced less than
+        REFRESH_MIN_INTERVAL ago answers at once (skipped). fetch_all reads everything again, at most
+        once per FETCH_ALL_MIN_INTERVAL (429 sooner)."""
+        now = self._now()
+        if fetch_all:
+            last = parse_time(self.store.meta("fetched_all_at"))
+            ago = (now - last).total_seconds() if last is not None else None
+            if ago is not None and ago < FETCH_ALL_MIN_INTERVAL:
+                wait = math.ceil((FETCH_ALL_MIN_INTERVAL - ago) / 60)
+                raise ApiError(429, f"Everything was fetched {int(ago // 60)} min ago: try again in {wait} min.")
+        else:
+            synced = self._synced_at()
+            if synced is not None and (now - synced).total_seconds() < REFRESH_MIN_INTERVAL:
+                return {"ok": True, "skipped": True, "synced_at": iso(synced)}
         with self._lock:
-            waited = time.monotonic() - self._last_refresh
-            if waited < REFRESH_MIN_INTERVAL:
-                wait = int(REFRESH_MIN_INTERVAL - waited) + 1
-                raise ApiError(429, f"The data was refreshed {int(waited)} s ago: try again in {wait} s.")
-            self._last_refresh = time.monotonic()
-        result = self._start_sync().result()
-        return {"ok": True, **result}
+            failed = self._failed_refresh.get(fetch_all)
+        if failed is not None and (now - failed).total_seconds() < REFRESH_MIN_INTERVAL:
+            waited = int((now - failed).total_seconds())
+            raise ApiError(
+                429, f"The last try failed {waited} s ago: try again in {int(REFRESH_MIN_INTERVAL) - waited} s."
+            )
+        try:
+            result = self._start_sync(fetch_all).result()
+        except Exception:
+            with self._lock:
+                self._failed_refresh[fetch_all] = now
+            raise
+        return {"ok": True, "skipped": False, **result}
 
     # ---- answers -------------------------------------------------------------------------------
     def _answer(self, key: Any, compute: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -378,18 +427,20 @@ class WorkloadsService:
 
         return self._answer(("projects", f), compute)
 
-    def options(self) -> dict[str, Any]:
-        """The types, statuses and months there are, for the dropdowns."""
+    def options(self, tz: str = "UTC") -> dict[str, Any]:
+        """The types, statuses and months (in tz) there are, for the dropdowns."""
 
         def compute() -> dict[str, Any]:
             oldest = self.store.oldest()
             return {
                 "types": self.store.distinct("type"),
                 "statuses": self.store.distinct("status"),
-                "months": month_list(oldest.date() if oldest else None, self._now().date()),
+                "months": month_list(
+                    oldest.astimezone(zone(tz)).date() if oldest else None, self._now().astimezone(zone(tz)).date()
+                ),
             }
 
-        return self._answer("options", compute)
+        return self._answer(("options", tz), compute)
 
     def page(self, f: Filters, page: int, size: int) -> dict[str, Any]:
         """One page of the workload table, newest first."""

@@ -17,7 +17,7 @@ from typing import Any
 
 from .cai import ApiError, CaiApi
 from .config import ConfigError, Settings
-from .filters import FilterError, parse_filters, parse_paging
+from .filters import FilterError, parse_filters, parse_paging, parse_tz
 from .report import WorkloadsService
 from .store import WorkloadStore
 
@@ -78,11 +78,13 @@ def make_handler(usage: WorkloadsService) -> type[BaseHTTPRequestHandler]:
             self.do_GET()
 
         def do_POST(self) -> None:  # noqa: N802
-            # the only write-like action: sync the app's own store with CAI now
-            if urllib.parse.urlparse(self.path).path.strip("/") != "api/workloads/refresh":
+            # the only write-like actions: sync the app's own store with CAI now (all=1: everything)
+            url = urllib.parse.urlparse(self.path)
+            if url.path.strip("/") != "api/workloads/refresh":
                 return self._send(404, b"not found", "text/plain")
+            fetch_all = urllib.parse.parse_qs(url.query).get("all") == ["1"]
             try:
-                return self._json(200, usage.refresh())
+                return self._json(200, usage.refresh(fetch_all))
             except ApiError as e:
                 return self._json(e.status, {"error": str(e)})
 
@@ -114,7 +116,7 @@ def make_handler(usage: WorkloadsService) -> type[BaseHTTPRequestHandler]:
                 if path == "api/workloads/projects":
                     return self._json(200, usage.projects_overview(parse_filters(qs)))
                 if path == "api/workloads/options":
-                    return self._json(200, usage.options())
+                    return self._json(200, usage.options(parse_tz(qs)))
             except FilterError as e:
                 return self._json(400, {"error": str(e)})
             except ApiError as e:

@@ -188,17 +188,81 @@ def test_a_failed_first_sync_answers_the_error(fake):
     assert e.value.status == 502
 
 
-def test_refresh_syncs_now_at_most_every_30_s(fake, monkeypatch):
-    s = service(fake)
+def test_refresh_skips_a_store_synced_under_30_s_ago(fake):
+    clock = Clock()
+    s = service(fake, clock=clock)
     s.summary(Filters())
     fake.requests.clear()
-    assert s.refresh()["ok"] is True and fake.calls(EXPORT)
+    assert s.refresh() == {"ok": True, "skipped": True, "synced_at": "2026-12-17T12:00:00Z"}
+    assert not fake.requests  # no call to CAI
+    clock.t = NOW + dt.timedelta(seconds=31)
+    r = s.refresh()
+    assert (r["skipped"], r["full"]) == (False, False) and fake.calls(EXPORT)
+    # a failed refresh leaves synced_at as it was: the next try waits 30 s, not hammering CAI
+    fake.failing.add(EXPORT)
+    clock.t = NOW + dt.timedelta(seconds=62)
+    with pytest.raises(ApiError) as e:
+        s.refresh()
+    assert e.value.status == 502
     with pytest.raises(ApiError) as e:
         s.refresh()
     assert e.value.status == 429
-    t = [report.time.monotonic() + 31]
-    monkeypatch.setattr(report.time, "monotonic", lambda: t[0])
-    assert s.refresh()["ok"] is True
+    fake.failing.clear()
+    clock.t = NOW + dt.timedelta(seconds=93)
+    assert s.refresh()["skipped"] is False
+
+
+def test_fetch_all_rereads_everything_in_place(fake, tmp_path):
+    path = str(tmp_path / "store.sqlite3")
+    clock = Clock()
+    s = service(fake, WorkloadStore(path), clock)
+    s.summary(Filters())
+    del fake.export_rows[0]  # w1 is gone from CAI
+    next(r for r in fake.export_rows if r["Id"] == "w3")["Status"] = "succeeded"  # changed long after its day
+    fake.requests.clear()
+    # the first sync read everything: "Fetch all" waits 10 minutes from it
+    with pytest.raises(ApiError) as e:
+        s.refresh(fetch_all=True)
+    assert e.value.status == 429 and "10 min" in str(e.value)
+    clock.t = NOW + dt.timedelta(minutes=10)
+    r = s.refresh(fetch_all=True)
+    assert (r["full"], r["removed"], r["rows"]) == (True, 1, 3)
+    assert len(fake.calls(EXPORT)) == 14  # every month again
+    assert "time_range_search_filter" not in fake.calls("/api/v2/usage")[-1]  # every failed workload again
+    rows = {x["id"]: x for x in s.page(Filters(), 1, 25)["rows"]}
+    assert "w1" not in rows and rows["w3"]["status"] == "succeeded" and rows["w3"]["oom_killed"] is True
+    assert "m5" in rows  # the models stay
+    # at most once per 10 minutes, kept in the store: a restart doesn't reset it
+    s2 = service(fake, WorkloadStore(path), clock)
+    clock.t = NOW + dt.timedelta(minutes=15)
+    with pytest.raises(ApiError) as e:
+        s2.refresh(fetch_all=True)
+    assert e.value.status == 429 and "5 min" in str(e.value)
+    clock.t = NOW + dt.timedelta(minutes=20)
+    assert s2.refresh(fetch_all=True)["full"] is True
+
+
+def test_fetch_all_keeps_the_rows_when_the_export_suddenly_lists_few(fake):
+    clock = Clock()
+    s = service(fake, clock=clock)
+    s.summary(Filters())
+    fake.export_rows[:] = fake.export_rows[:1]  # 1 of 4: more likely a CAI glitch than 3 deletions
+    clock.t = NOW + dt.timedelta(minutes=10)
+    r = s.refresh(fetch_all=True)
+    assert r["removed"] == 0 and s.summary(Filters())["total"] == 5
+
+
+def test_months_and_days_are_cut_in_the_viewers_time_zone(fake):
+    # 2026-11-30T20:00Z is Dec 1, 03:00 in Jakarta (UTC+7)
+    fake.export_rows.append(export_row(9, **{"Created At": "2026-11-30T20:00:00Z"}))
+    s = service(fake)
+    jakarta = Filters(dt.date(2026, 12, 1), dt.date(2026, 12, 31), tz="Asia/Jakarta")
+    utc = Filters(dt.date(2026, 12, 1), dt.date(2026, 12, 31))
+    assert "w9" in {r["id"] for r in s.page(jakarta, 1, 25)["rows"]}
+    assert "w9" not in {r["id"] for r in s.page(utc, 1, 25)["rows"]}
+    points = {p["period"]: p["count"] for p in s.summary(jakarta)["timeline"]["points"]}
+    assert points["2026-12-01"] == 1
+    assert s.options("Pacific/Kiritimati")["months"][0] == "2026-12"  # UTC+14: already Dec 18 there
 
 
 def test_allocated_and_options_and_page(fake):

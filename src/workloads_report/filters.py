@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
+import zoneinfo
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,8 +19,9 @@ class FilterError(ValueError):
 
 @dataclass(frozen=True)
 class Filters:
-    """No date range, by the user's decision: one month (UTC) or all time. Text filters match as
-    the CAI usage API does: substrings ignoring case, except the username, which is exact."""
+    """No date range, by the user's decision: one month or all time. Months and days are the
+    viewer's (tz, an IANA zone the browser sends; the store keeps UTC). Text filters match as the
+    CAI usage API does: substrings ignoring case, except the username, which is exact."""
 
     date_from: dt.date | None = None  # None: all time; otherwise the month's first day
     date_to: dt.date | None = None  # inclusive: the month's last day
@@ -27,6 +30,27 @@ class Filters:
     user: str | None = None  # creator username, exact and case-sensitive
     project: str | None = None
     name: str | None = None  # workload or project name
+    tz: str = "UTC"  # the viewer's time zone
+
+
+@functools.lru_cache(maxsize=64)
+def zone(name: str) -> zoneinfo.ZoneInfo:
+    """An IANA time zone; FilterError for anything else (a path included)."""
+    try:
+        return zoneinfo.ZoneInfo(name)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        raise FilterError("tz must be an IANA time zone, such as Asia/Jakarta") from None
+
+
+def parse_tz(qs: dict[str, list[str]]) -> str:
+    tz = one(qs, "tz") or "UTC"
+    zone(tz)
+    return tz
+
+
+def local_midnight(day: dt.date, tz: str) -> dt.datetime:
+    """The start of day in tz, as an aware time."""
+    return dt.datetime.combine(day, dt.time(), zone(tz))
 
 
 def one(qs: dict[str, list[str]], key: str) -> str | None:
@@ -74,6 +98,7 @@ def parse_filters(qs: dict[str, list[str]]) -> Filters:
         user=one(qs, "user"),
         project=one(qs, "project"),
         name=one(qs, "name"),
+        tz=parse_tz(qs),
     )
 
 

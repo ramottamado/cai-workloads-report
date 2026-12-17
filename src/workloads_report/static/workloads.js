@@ -7,6 +7,13 @@ const FILTER_KEYS = ["month", "type", "status", "user", "project", "name"]; // n
 const DEFAULT_TYPE = "all"; // every workload type
 const state = { size: 50, page: 1, pages: 1, filters: new URLSearchParams(), measure: "count", summary: null };
 const MEASURES = { count: "Workloads", cpu_hours: "vCPU-hours", memory_gb_hours: "Memory GiB-hours" };
+// the viewer's time zone: every API call sends it, so months and days are cut in it (the store keeps UTC)
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+function api(path, params) {
+  const p = new URLSearchParams(params);
+  p.set("tz", TZ);
+  return getJson(`${path}?${p}`);
+}
 
 // colour follows the entity, never its rank: fixed slots for known values, a stable hash otherwise
 function hashSlot(name, from) {
@@ -47,8 +54,13 @@ function fmtDuration(sec) {
 function fmtNum(v, digits = 1) {
   return typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—";
 }
+// "2026-12-17 18:12:33" in the viewer's time zone
 function fmtTime(iso) {
-  return typeof iso === "string" ? iso.replace("T", " ").replace(/(\.\d+)?Z$/, "") : "—";
+  const t = typeof iso === "string" ? new Date(iso) : null;
+  if (!t || isNaN(t)) return "—";
+  const two = (n) => String(n).padStart(2, "0");
+  return `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ` +
+    `${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`;
 }
 
 // ---- filters <-> URL ---------------------------------------------------------------------------
@@ -75,7 +87,7 @@ async function loadAll() {
 
 async function loadAllocated() {
   try {
-    renderAllocated(await getJson("api/workloads/allocated?" + state.filters));
+    renderAllocated(await api("api/workloads/allocated", state.filters));
   } catch (e) {
     $("alloc-label").textContent = "Running now: could not load: " + e.message;
   }
@@ -84,7 +96,7 @@ async function loadAllocated() {
 async function loadProjects() {
   const filters = String(state.filters);
   try {
-    const o = await getJson("api/workloads/projects?" + filters);
+    const o = await api("api/workloads/projects", filters);
     if (filters === String(state.filters)) renderProjects(o); // drop an answer for filters since changed
   } catch (e) {
     $("k-projects").textContent = "–";
@@ -100,7 +112,7 @@ async function loadPage() {
   p.set("page", state.page);
   $("loading").hidden = false;
   try {
-    renderRows(await getJson("api/workloads?" + p));
+    renderRows(await api("api/workloads", p));
   } catch (e) {
     showError("Could not load workloads: " + e.message);
     $("rows").replaceChildren();
@@ -113,7 +125,7 @@ async function loadPage() {
 async function loadSummary() {
   for (const id of ["k-total", "k-cpu", "k-mem", "k-gpu", "k-oom"]) $(id).textContent = "…";
   try {
-    renderSummary(await getJson("api/workloads/summary?" + state.filters));
+    renderSummary(await api("api/workloads/summary", state.filters));
   } catch (e) {
     for (const id of ["k-total", "k-cpu", "k-mem", "k-gpu", "k-oom"]) $(id).textContent = "–";
     showError("Could not load the summary: " + e.message);
@@ -122,7 +134,7 @@ async function loadSummary() {
 
 async function loadOptions() {
   try {
-    const o = await getJson("api/workloads/options");
+    const o = await api("api/workloads/options");
     const fill = (sel, values, firstValue, firstLabel) => {
       const current = sel.value;
       const first = el("option", { text: firstLabel });
@@ -150,7 +162,7 @@ function renderRows(data) {
     if (r.message) details.append(el("div", { text: r.message }));
     const running = kind === "running";
     tbody.append(el("tr", {},
-      el("td", { text: fmtTime(r.created_at), title: `${r.created_at ?? ""} · id ${r.id ?? ""}` }),
+      el("td", { text: fmtTime(r.created_at), title: `${r.created_at ?? ""} (UTC) · id ${r.id ?? ""}` }),
       el("td", { className: "col-ua", text: r.name || "(unnamed)" }),
       el("td", {}, el("span", { className: "badge text-bg-light border fw-normal", text: r.type || "—" })),
       el("td", {}, el("span", { className: `badge fw-normal ${STATUS_BADGE[kind]}`, text: r.status || "—" })),
@@ -198,26 +210,32 @@ function drillInto(month) {
 function showFetchedAt(iso) {
   if (!iso) return;
   const t = new Date(iso);
-  $("fetched-at").textContent = "Data as of " + t.toISOString().slice(11, 16) + " UTC";
+  $("fetched-at").textContent = "Data as of " +
+    t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short" });
   $("fetched-at").dataset.iso = iso;
 }
 
-async function refreshData() {
-  const btn = $("refresh");
-  btn.disabled = true;
-  $("refresh-spin").hidden = false;
+// "Refresh data" fetches what is new; "Fetch all" (all=1) reads everything again, after a confirm
+async function refreshData(all) {
+  if (all && !confirm("Fetch every workload again from CAI? On a large site this takes a while; " +
+    "the page keeps showing the current data meanwhile.")) return;
+  const spin = $(all ? "fetch-all-spin" : "refresh-spin");
+  $("refresh").disabled = $("fetch-all").disabled = true;
+  spin.hidden = false;
   showError("");
   try {
-    const res = await fetch("api/workloads/refresh", { method: "POST", headers: { Accept: "application/json" } });
+    const res = await fetch("api/workloads/refresh" + (all ? "?all=1" : ""),
+      { method: "POST", headers: { Accept: "application/json" } });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
     loadOptions();
     await loadAll();
+    if (body.skipped) $("fetched-at").textContent += " (already up to date)";
   } catch (e) {
-    showError("Could not refresh: " + e.message);
+    showError((all ? "Could not fetch everything: " : "Could not refresh: ") + e.message);
   } finally {
-    $("refresh-spin").hidden = true;
-    btn.disabled = false;
+    spin.hidden = true;
+    $("refresh").disabled = $("fetch-all").disabled = false;
   }
 }
 
@@ -378,13 +396,16 @@ function renderProjects(o) {
 // ---- wiring ------------------------------------------------------------------------------------
 async function init() {
   const p = new URLSearchParams(location.search);
+  for (const id of ["month-label", "started-label"]) $(id).title = `In your time zone, ${TZ}`;
+  $("month-label").textContent = `Month (${TZ})`;
   writeSessionForm(p);
   const size = parseInt(p.get("size"), 10);
   if (PAGE_SIZES.includes(size)) state.size = size;
   $("size").value = String(state.size);
 
   $("f-month").addEventListener("change", () => loadAll());
-  $("refresh").addEventListener("click", refreshData);
+  $("refresh").addEventListener("click", () => refreshData(false));
+  $("fetch-all").addEventListener("click", () => refreshData(true));
   $("all-months").addEventListener("click", () => { $("f-month").value = ""; loadAll(); });
   for (const r of document.querySelectorAll("input[name=measure]")) {
     r.addEventListener("change", () => { state.measure = r.value; renderTimeline(); });
