@@ -14,14 +14,13 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class Settings:
     port: int = 8100
-    # CAI API. Without CAI_API_KEY the app still starts, and the page says the key is missing.
+    # CAI API. Without either key the app still starts, and the page says what is missing.
     cai_base_url: str = ""
     cai_api_key: str = ""  # a dedicated MLAdmin API v2 key (CAI_API_KEY), never the injected CDSW_APIV2_KEY
     cai_ca_bundle: str = ""
-    # an MLAdmin's legacy API v1 key (CAI_API_V1_KEY), optional: with it, project languages come from
-    # every workload's runtime (sessions included) via /api/v1/projects/<owner>/<slug>/dashboards
+    # an MLAdmin's legacy API v1 key (CAI_API_V1_KEY), for the site export every workload comes from
     cai_api_v1_key: str = ""
-    # SQLite file caching CAI API answers across restarts (WR_CACHE_DB); default .cache/ in the working directory
+    # the SQLite store of workloads, kept across restarts (WR_CACHE_DB); default .cache/ in the working directory
     cache_db: str = ".cache/cai_cache.sqlite3"
 
     @classmethod

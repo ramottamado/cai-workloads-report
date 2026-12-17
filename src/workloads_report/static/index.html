@@ -10,8 +10,8 @@
 <body class="bg-body-tertiary">
 <nav class="navbar navbar-expand bg-body border-bottom px-3 py-1">
   <span class="navbar-brand fs-6 fw-semibold mb-0 me-3">Workloads Report</span>
-  <span class="small text-body-secondary text-truncate me-auto">CAI usage API</span>
-  <span class="small text-body-secondary me-2" id="fetched-at" title="The app caches CAI's answers: up to 1 minute for totals and charts, 10 minutes for languages and projects"></span>
+  <span class="small text-body-secondary text-truncate me-auto">every workload of the CAI site</span>
+  <span class="small text-body-secondary me-2" id="fetched-at" title="The app keeps its own copy of CAI's workloads and brings it up to date in the background about once a minute"></span>
   <button type="button" class="btn btn-outline-secondary btn-sm me-3" id="refresh" title="Fetch fresh data from CAI (at most once every 30 s)">
     <span class="spinner-border spinner-border-sm me-1" id="refresh-spin" role="status" hidden></span>Refresh data</button>
   <span class="small text-body-secondary" id="whoami"></span>
@@ -19,8 +19,8 @@
 
 <main class="container-fluid py-3">
   <div id="nokey" class="alert alert-warning py-2" role="alert" hidden>
-    This report needs a CAI API key: set <code>CAI_API_KEY</code> on this application to an MLAdmin's API v2 key,
-    then restart it.
+    This report needs two CAI API keys: set <code>CAI_API_KEY</code> to an MLAdmin's API v2 key and
+    <code>CAI_API_V1_KEY</code> to an MLAdmin's API v1 key on this application, then restart it.
   </div>
 
   <form id="filters" class="card mb-3" autocomplete="off">
@@ -38,7 +38,7 @@
         </div>
         <div class="col-6 col-md-3 col-xl">
           <label class="form-label small mb-0" for="f-user">Username</label>
-          <input id="f-user" name="user" type="search" class="form-control form-control-sm" placeholder="exact match" title="Exact username, case-sensitive (as the CAI usage API stores it)">
+          <input id="f-user" name="user" type="search" class="form-control form-control-sm" placeholder="exact match" title="Exact username, case-sensitive">
         </div>
         <div class="col-6 col-md-3 col-xl">
           <label class="form-label small mb-0" for="f-project">Project</label>
@@ -79,7 +79,6 @@
       <div class="small text-body-secondary">Killed for running out of memory</div><div class="fs-4 fw-semibold json-num" id="k-oom">–</div>
     </div></div></div>
   </section>
-  <div id="truncated" class="alert alert-info py-1 small" hidden></div>
 
   <section class="row g-3 mb-3" aria-label="Status, languages and projects">
     <div class="col-12 col-md-6 col-xl-4">

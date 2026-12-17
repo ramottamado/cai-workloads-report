@@ -1,12 +1,11 @@
-// Workloads report: sessions, jobs, applications and models from the CAI usage API (/api/v2/usage,
-// through this app's api/workloads*).
-// Paging is by cursor: the API gives a token for the next page, so the page keeps a stack of
-// tokens to go back. Shared helpers are in common.js.
+// Workloads report: every session, application, job, model, spark executor and worker, from the
+// app's store of CAI's workloads (api/workloads*). The table pages by number, newest first.
+// Shared helpers are in common.js.
 "use strict";
 
 const FILTER_KEYS = ["month", "type", "status", "user", "project", "name"]; // no date range: month or all time
 const DEFAULT_TYPE = "all"; // every workload type
-const state = { size: 50, tokens: [null], index: 0, filters: new URLSearchParams(), measure: "count", summary: null };
+const state = { size: 50, page: 1, pages: 1, filters: new URLSearchParams(), measure: "count", summary: null };
 const MEASURES = { count: "Workloads", cpu_hours: "vCPU-hours", memory_gb_hours: "Memory GiB-hours" };
 
 // colour follows the entity, never its rank: fixed slots for known values, a stable hash otherwise
@@ -15,10 +14,10 @@ function hashSlot(name, from) {
   for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return CATEGORICAL[from + (h % (CATEGORICAL.length - from))];
 }
-const TYPE_SLOTS = { session: 0, job: 1, application: 2, model: 3 };
+const TYPE_SLOTS = { session: 0, job: 1, application: 2, model: 3, "spark executor": 4, worker: 5 };
 function typeHex(name) {
   const slot = TYPE_SLOTS[String(name).toLowerCase()];
-  return slot === undefined ? hashSlot(name, 4) : CATEGORICAL[slot];
+  return slot === undefined ? hashSlot(name, 6) : CATEGORICAL[slot];
 }
 function statusKind(name) {
   const s = String(name).toLowerCase();
@@ -69,8 +68,7 @@ function writeSessionForm(p) {
 async function loadAll() {
   showError("");
   state.filters = readForm(FILTER_KEYS);
-  state.tokens = [null];
-  state.index = 0;
+  state.page = 1;
   syncUrl();
   await Promise.all([loadSummary(), loadPage(), loadAllocated(), loadProjects()]);
 }
@@ -99,14 +97,10 @@ async function loadProjects() {
 async function loadPage() {
   const p = new URLSearchParams(state.filters);
   p.set("size", state.size);
-  const token = state.tokens[state.index];
-  if (token) p.set("page_token", token);
+  p.set("page", state.page);
   $("loading").hidden = false;
   try {
-    const data = await getJson("api/workloads?" + p);
-    state.tokens[state.index + 1] = data.next_token;
-    state.tokens.length = state.index + 2;
-    renderRows(data);
+    renderRows(await getJson("api/workloads?" + p));
   } catch (e) {
     showError("Could not load workloads: " + e.message);
     $("rows").replaceChildren();
@@ -151,35 +145,31 @@ function renderRows(data) {
   if (!data.rows.length) emptyRow(tbody, 11, "No workloads match these filters.");
   for (const r of data.rows) {
     const kind = statusKind(r.status);
-    const user = el("td", {}, link(r.creator ?? "—", r.creator_url),
-      r.creator_name && r.creator_name !== r.creator ? el("div", { className: "small text-body-secondary", text: r.creator_name }) : null);
     const details = el("td", { className: "col-desc small" });
     if (r.oom_killed) details.append(el("span", { className: "badge text-bg-danger me-1", text: "OOM killed" }));
     if (r.message) details.append(el("div", { text: r.message }));
-    if (r.k8s_reason) details.append(el("div", { className: "text-body-secondary", text: `k8s: ${r.k8s_reason}` +
-      (r.k8s_exit_code ? ` (exit ${r.k8s_exit_code})` : "") }));
     const running = kind === "running";
     tbody.append(el("tr", {},
       el("td", { text: fmtTime(r.created_at), title: `${r.created_at ?? ""} · id ${r.id ?? ""}` }),
-      el("td", { className: "col-ua" }, link(r.name ?? "(unnamed)", r.workload_url)),
-      el("td", {}, el("span", { className: "badge text-bg-light border fw-normal", text: r.workload_type ?? "—" })),
-      el("td", {}, el("span", { className: `badge fw-normal ${STATUS_BADGE[kind]}`, text: r.status ?? "—" })),
-      user,
-      el("td", {}, link(r.project_name ?? "—", r.project_url)),
+      el("td", { className: "col-ua", text: r.name || "(unnamed)" }),
+      el("td", {}, el("span", { className: "badge text-bg-light border fw-normal", text: r.type || "—" })),
+      el("td", {}, el("span", { className: `badge fw-normal ${STATUS_BADGE[kind]}`, text: r.status || "—" })),
+      el("td", { text: r.creator || "—" }),
+      el("td", { text: r.project || "—", title: r.owner ? `owner: ${r.owner}` : "" }),
       el("td", { className: "text-end json-num", text: fmtNum(r.cpu, 2) }),
       el("td", { className: "text-end json-num", text: fmtNum(r.memory, 2) }),
-      el("td", { className: "text-end json-num", text: fmtNum(r.nvidia_gpu, 0) }),
+      el("td", { className: "text-end json-num", text: fmtNum(r.gpu, 0) }),
       el("td", { className: "text-end json-num", text: (running ? "running " : "") + fmtDuration(r.seconds),
         title: running ? "Still running: time since it started" : "" }),
       details));
   }
-  const first = data.rows.length ? state.index * data.size + 1 : 0;
-  const last = state.index * data.size + data.rows.length;
-  const pages = Math.max(1, Math.ceil(data.total / data.size));
+  const first = data.rows.length ? (data.page - 1) * data.size + 1 : 0;
+  const last = (data.page - 1) * data.size + data.rows.length;
+  state.pages = Math.max(1, Math.ceil(data.total / data.size));
   $("page-info").textContent =
-    `${first.toLocaleString()}–${last.toLocaleString()} of ${data.total.toLocaleString()} · page ${state.index + 1} of ${pages.toLocaleString()}`;
-  $("prev").disabled = state.index === 0;
-  $("next").disabled = !data.next_token;
+    `${first.toLocaleString()}–${last.toLocaleString()} of ${data.total.toLocaleString()} · page ${data.page} of ${state.pages.toLocaleString()}`;
+  $("prev").disabled = data.page <= 1;
+  $("next").disabled = data.page >= state.pages;
 }
 
 // monthly bars for all time (click one to drill into its days), daily bars for one month
@@ -238,12 +228,6 @@ function renderSummary(s) {
   $("k-mem").textContent = fmtNum(s.memory_gb_hours);
   $("k-gpu").textContent = fmtNum(s.gpu_hours);
   $("k-oom").textContent = s.oom_killed.toLocaleString();
-  const note = $("truncated");
-  note.hidden = !s.truncated;
-  note.textContent = s.truncated
-    ? `Charts and totals other than the workload count cover the newest ${s.counted.toLocaleString()} of ` +
-      `${s.total.toLocaleString()} workloads. Pick a month (or narrow the filters) to include all of them.`
-    : "";
   state.summary = s;
   renderTimeline();
   doughnutChart("chart-status", "legend-status", s.by_status, statusHex);
@@ -382,19 +366,13 @@ function filterScope() {
 function renderProjects(o) {
   const scope = filterScope();
   $("k-projects").textContent = o.projects.toLocaleString();
-  $("k-projects-note").textContent = `with workloads ${scope} · ${o.all_projects.toLocaleString()} projects in CAI` +
-    (o.truncated ? " · counted from the newest 5,000 workloads" : "");
+  $("k-projects-note").textContent = `with workloads ${scope} · ${o.all_projects.toLocaleString()} projects in CAI`;
   // a project using several languages counts under each, so Totals is the number of distinct projects
   countTable($("language-table"), o.languages, o.with_runtime, "No runtimes found");
   const none = o.projects - o.with_runtime;
-  const fromWorkloads = o.source === "workloads";
-  $("language-source").textContent = fromWorkloads
-    ? `projects with workloads ${scope}, by the runtimes those workloads ran on`
-    : `projects with workloads ${scope}, by their applications' and jobs' runtimes today`;
-  $("language-note").textContent = "A project counts under every language it uses." + (!none ? "" : fromWorkloads
-    ? ` ${none.toLocaleString()} of these projects ran only workloads without a known runtime (such as models).`
-    : ` ${none.toLocaleString()} of these projects have no application or job runtime (sessions aren't counted: set CAI_API_V1_KEY to include them).`) +
-    (o.failed_lookups ? ` ${o.failed_lookups} lookups failed.` : "");
+  $("language-source").textContent = `projects with workloads ${scope}, by the runtimes those workloads ran on`;
+  $("language-note").textContent = "A project counts under every language it uses." + (!none ? ""
+    : ` ${none.toLocaleString()} of these projects ran only workloads without a runtime (models).`);
 }
 
 // ---- wiring ------------------------------------------------------------------------------------
@@ -414,10 +392,10 @@ async function init() {
   $("filters").addEventListener("submit", (ev) => { ev.preventDefault(); loadAll(); });
   $("reset").addEventListener("click", () => { writeSessionForm(new URLSearchParams()); loadAll(); });
   $("size").addEventListener("change", () => {
-    state.size = parseInt($("size").value, 10); state.tokens = [null]; state.index = 0; syncUrl(); loadPage();
+    state.size = parseInt($("size").value, 10); state.page = 1; syncUrl(); loadPage();
   });
-  $("prev").addEventListener("click", () => { if (state.index > 0) { state.index--; loadPage(); } });
-  $("next").addEventListener("click", () => { if (state.tokens[state.index + 1]) { state.index++; loadPage(); } });
+  $("prev").addEventListener("click", () => { if (state.page > 1) { state.page--; loadPage(); } });
+  $("next").addEventListener("click", () => { if (state.page < state.pages) { state.page++; loadPage(); } });
 
   const c = await loadWhoami();
   if (c && !c.cai_api) {

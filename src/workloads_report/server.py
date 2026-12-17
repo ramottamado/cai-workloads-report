@@ -1,4 +1,4 @@
-"""HTTP server: the workloads report page and its JSON routes over the CAI API.
+"""HTTP server: the workloads report page and its JSON routes, answered from the store (report.py).
 
 Access control is CAI's: the app is created with bypass_authentication false in a private
 project, so CAI's proxy only lets the project's collaborators through.
@@ -15,10 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .cache import SqliteCache
-from .cai import ApiError, UsageClient, parse_usage_filters, parse_usage_paging
+from .cai import ApiError, CaiApi
 from .config import ConfigError, Settings
-from .filters import FilterError
+from .filters import FilterError, parse_filters, parse_paging
+from .report import WorkloadsService
+from .store import WorkloadStore
 
 request_logger = logging.getLogger("workloads_report.request")
 http_logger = logging.getLogger("workloads_report.http")
@@ -52,7 +53,7 @@ STATIC_FILES = {
 }
 
 
-def make_handler(usage: UsageClient) -> type[BaseHTTPRequestHandler]:
+def make_handler(usage: WorkloadsService) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status: int, body: bytes, ctype: str) -> None:
             self.send_response(status)
@@ -77,7 +78,7 @@ def make_handler(usage: UsageClient) -> type[BaseHTTPRequestHandler]:
             self.do_GET()
 
         def do_POST(self) -> None:  # noqa: N802
-            # the only write-like action: drop the app's own cache of CAI API answers
+            # the only write-like action: sync the app's own store with CAI now
             if urllib.parse.urlparse(self.path).path.strip("/") != "api/workloads/refresh":
                 return self._send(404, b"not found", "text/plain")
             try:
@@ -104,14 +105,14 @@ def make_handler(usage: UsageClient) -> type[BaseHTTPRequestHandler]:
                 if path == "api/config":
                     return self._json(200, {"cai_api": usage.configured, "user": self.headers.get(USER_HEADER)})
                 if path == "api/workloads":
-                    token, size = parse_usage_paging(qs)
-                    return self._json(200, usage.page(parse_usage_filters(qs), token, size))
+                    page, size = parse_paging(qs)
+                    return self._json(200, usage.page(parse_filters(qs), page, size))
                 if path == "api/workloads/summary":
-                    return self._json(200, usage.summary(parse_usage_filters(qs)))
+                    return self._json(200, usage.summary(parse_filters(qs)))
                 if path == "api/workloads/allocated":
-                    return self._json(200, usage.allocated_now(parse_usage_filters(qs)))
+                    return self._json(200, usage.allocated_now(parse_filters(qs)))
                 if path == "api/workloads/projects":
-                    return self._json(200, usage.projects_overview(parse_usage_filters(qs)))
+                    return self._json(200, usage.projects_overview(parse_filters(qs)))
                 if path == "api/workloads/options":
                     return self._json(200, usage.options())
             except FilterError as e:
@@ -142,18 +143,12 @@ def main() -> None:
         settings = Settings.from_env()
     except ConfigError as e:
         sys.exit(f"workloads-report: {e}")
-    usage = UsageClient(
-        settings.cai_base_url,
-        settings.cai_api_key,
-        settings.cai_ca_bundle,
-        api_v1_key=settings.cai_api_v1_key,
-        cache=SqliteCache(settings.cache_db),
-    )
-    server_logger.info("caching CAI API answers in %s", settings.cache_db)
-    if not usage.configured:
-        server_logger.warning("CAI_API_KEY is not set: the page will say so")
-    if not settings.cai_api_v1_key:
-        server_logger.warning("CAI_API_V1_KEY is not set: project languages leave sessions out")
+    api = CaiApi(settings.cai_base_url, settings.cai_api_key, settings.cai_api_v1_key, settings.cai_ca_bundle)
+    usage = WorkloadsService(api, WorkloadStore(settings.cache_db))
+    server_logger.info("storing workloads in %s", settings.cache_db)
+    for name, value in (("CAI_API_KEY", settings.cai_api_key), ("CAI_API_V1_KEY", settings.cai_api_v1_key)):
+        if not value:
+            server_logger.warning("%s is not set: the page will say so", name)
     httpd = ThreadingHTTPServer(("127.0.0.1", settings.port), make_handler(usage))
     server_logger.info("serving on http://127.0.0.1:%d (CAI API %s)", settings.port, settings.cai_base_url or "not set")
     try:

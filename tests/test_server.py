@@ -5,14 +5,16 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 import pytest
-from mock_usage import KEY, FakeUsageApi, record
+from mock_usage import KEY, V1_KEY, FakeCai, export_row
 
-from workloads_report.cai import UsageClient
+from workloads_report.cai import CaiApi
 from workloads_report.config import Settings
+from workloads_report.report import WorkloadsService
 from workloads_report.server import make_handler
+from workloads_report.store import WorkloadStore
 
 
-def start(usage: UsageClient) -> ThreadingHTTPServer:
+def start(usage: WorkloadsService) -> ThreadingHTTPServer:
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(usage))
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return httpd
@@ -20,8 +22,8 @@ def start(usage: UsageClient) -> ThreadingHTTPServer:
 
 @pytest.fixture
 def server():
-    api = FakeUsageApi([record(i) for i in range(3)])
-    httpd = start(UsageClient(api.url, KEY))
+    api = FakeCai(export_rows=[export_row(i) for i in range(3)])
+    httpd = start(WorkloadsService(CaiApi(api.url, KEY, V1_KEY), WorkloadStore()))
     yield f"http://127.0.0.1:{httpd.server_address[1]}"
     httpd.shutdown()
     httpd.server_close()
@@ -81,12 +83,14 @@ def test_old_page_addresses_redirect_to_the_root(server):
 
 def test_config_never_contains_the_key(server):
     data = json.loads(get(server + "/api/config", {"Remote-User": "ana"})[1])
-    assert data == {"cai_api": True, "user": "ana"} and KEY not in json.dumps(data)
+    assert data == {"cai_api": True, "user": "ana"} and KEY not in json.dumps(data) and V1_KEY not in json.dumps(data)
 
 
 def test_workloads_routes(server):
     data = json.loads(get(server + "/api/workloads?size=25")[1])
     assert data["total"] == 3 and len(data["rows"]) == 3
+    data = json.loads(get(server + "/api/workloads?size=25&page=2")[1])
+    assert data["total"] == 3 and data["rows"] == [] and data["page"] == 2
     assert json.loads(get(server + "/api/workloads/summary")[1])["total"] == 3
     assert json.loads(get(server + "/api/workloads/options")[1])["types"] == ["session"]
     assert set(json.loads(get(server + "/api/workloads/allocated")[1])) == {
@@ -110,12 +114,12 @@ def test_refresh_is_post_only_and_rate_limited(server):
     assert post(server + "/api/workloads")[0] == 404
 
 
-def test_without_key_the_api_answers_503():
-    httpd = start(UsageClient("https://cai.example", ""))
+def test_without_keys_the_api_answers_503():
+    httpd = start(WorkloadsService(CaiApi("https://cai.example", KEY, ""), WorkloadStore()))
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
         status, body = get(base + "/api/workloads")
-        assert status == 503 and "CAI_API_KEY" in json.loads(body)["error"]
+        assert status == 503 and "CAI_API_V1_KEY" in json.loads(body)["error"]
         assert json.loads(get(base + "/api/config")[1])["cai_api"] is False
     finally:
         httpd.shutdown()
