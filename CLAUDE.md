@@ -58,7 +58,7 @@ Since 2026-12-17 the report reads CAI into a local store and answers everything 
   - The "# of projects" card shows the number of projects in CAI (`all_projects`, from API v2, counted every 10 minutes) as its big number, and the projects with workloads matching the filters as its subtitle (the user's choice, 2026-12-17).
   - Projects are told apart by owner and name (`project_key`), because names repeat across owners. The export has no project slug or id, and usage's `project_info.id` isn't per project.
   - Languages: a workload's `kernel` (the export's `Kernel`); a project counts under every kernel its matching workloads used. Models have none.
-  - Applications are named `name · project` in the pies, because names repeat across projects.
+  - The summary's `hours_by[breakdown][measure]` (breakdowns `application`, `project`, `user`, `type`; measures `cpu`, `memory`, `gpu`; largest first, zeros left out) feeds the page's 12 donuts. Applications are named `name · project`, because names repeat across projects; only applications count in that breakdown.
   - `allocated_now()` (running now) ignores the month and status filters but keeps the others.
 - `src/workloads_report/server.py`: stdlib `ThreadingHTTPServer`.
   - The page is at `/`. Routes: `static/*`, `api/config` (`cai_api` true when both keys are set, and the `Remote-User` header; never a key), `api/workloads` (`page`, `size`), `api/workloads/summary`, `api/workloads/options`, `api/workloads/allocated`, `api/workloads/projects`, `POST api/workloads/refresh` (`?all=1`: fetch all), and `/health`. Every data route takes `tz`.
@@ -70,7 +70,8 @@ Since 2026-12-17 the report reads CAI into a local store and answers everything 
   - The workload table pages by number (Newer/Older), newest first, and has **no links** (the user doesn't need them; the export has no URLs). The project cell's tooltip names the owner.
   - "Requested vCPU and memory, per user" (`requestedChart`, from the summary's `requested_by_user`: vCPU and GiB requested by every workload matching the filters, **summed, not per hour**, top 40 users) is one stacked bar per user: vCPU below, memory above, each amount written inside its segment (`segmentLabels`, a small inline Chart.js plugin; across, else turned up the bar, none under 14 px), largest first. It copies a chart the user showed (2026-12-16), and keeps that chart's spacing: the box is at most 90 + 44 px per user wide. The axis mixes units, so the height is vCPU + GiB and mostly memory; the labels and tooltip give the amounts. The running-now totals are a line in the card's footer.
   - The timeline switches between workloads, vCPU-hours and memory GiB-hours. Clicking a month's bar drills into it, and "All months" goes back.
-  - Colours follow the entity, never its rank: fixed slots for known workload types (session, job, application, model, spark executor, worker), status colours by meaning (failed red, timedout orange). The application and project pies use rank-ordered colours, because the names change.
+  - **12 hours donuts** (the user's choice, 2026-12-17, all shown, no switch): three rows (CPU-hours, memory GiB-hours, GPU-hours) by four columns (per application, project, user, workload type), ids `chart-<measure>-<breakdown>`. An empty GPU donut says "No GPU-hours for these filters".
+  - Colours follow the entity, never its rank: fixed slots for known workload types (session, job, application, model, spark executor, worker; the type donuts use them too), status colours by meaning (failed red, timedout orange). The application, project and user donuts use rank-ordered colours, because the names change.
   - Doughnuts were the user's choice; the dataviz skill prefers segmented bars. They show at most 6 slices, fold the rest into "Other", and have an HTML legend with values and shares.
 - Access control is CAI's only: `bypass_authentication: false` on a private project, so only project collaborators reach the app.
 
@@ -101,6 +102,6 @@ Since 2026-12-17 the report reads CAI into a local store and answers everything 
 ## Git
 
 - Repo on `main`, no remote yet. Author and committer come from the session's `GIT_AUTHOR_*` / `GIT_COMMITTER_*` env vars.
-- This clone's `.git/info/exclude` keeps out `/export_only_*.csv` / `/usage_only_*.csv` (comparisons of the export with the usage API; they name users and projects, mode 600). Never commit them.
+- This clone's `.git/info/exclude` keeps out `/export_only_*.csv` / `/usage_only_*.csv` (comparisons of the export with the usage API, which named users and projects; the user removed them on 2026-12-17). Never commit such files.
 - Every commit is SSH-signed, with the same repo-local setup as job-monitoring: `gpg.format ssh`, `commit.gpgsign true`, an ed25519 `user.signingkey` from the SSH agent, and `gpg.ssh.allowedSignersFile` = `~/.config/git/allowed_signers`.
 - The pre-commit hook `.githooks/pre-commit` runs `uv lock --check`, `uv run black --check .`, `uv run pyright` and `uv run pytest -q`, and blocks the commit if any fails. It checks the working tree, not only what is staged. Enable it per clone with `git config core.hooksPath .githooks` (already set in this clone).

@@ -47,6 +47,9 @@ MAX_MONTHS = 240
 TOP_N = 10
 TOP_ALLOC_USERS = 15
 TOP_REQUESTED_USERS = 40  # bars in the requested-per-user chart
+# the donuts' breakdowns (the page switches between them) and measures
+BREAKDOWNS = ("application", "project", "user", "type")
+MEASURES = ("cpu", "memory", "gpu")
 MAX_ANSWERS = 500  # answers kept in memory between syncs
 
 
@@ -86,10 +89,10 @@ def summarize(f: Filters, rows: list[dict[str, Any]], now: dt.datetime) -> dict[
     days: Counter[dt.date] = Counter()
     cpu_days: defaultdict[dt.date, float] = defaultdict(float)
     mem_days: defaultdict[dt.date, float] = defaultdict(float)
-    cpu_app: defaultdict[str, float] = defaultdict(float)
-    mem_app: defaultdict[str, float] = defaultdict(float)
-    cpu_proj: defaultdict[str, float] = defaultdict(float)
-    mem_proj: defaultdict[str, float] = defaultdict(float)
+    # hours[breakdown][measure][name]: vCPU-, memory GiB- and GPU-hours per application, project, user, type
+    hours_of: dict[str, dict[str, defaultdict[str, float]]] = {
+        b: {m: defaultdict(float) for m in MEASURES} for b in BREAKDOWNS
+    }
     requested: dict[str, dict[str, float]] = {}
     cpu_h = mem_h = gpu_h = 0.0
     tz = zone(f.tz)
@@ -104,14 +107,15 @@ def summarize(f: Filters, rows: list[dict[str, Any]], now: dt.datetime) -> dict[
         mem_days[d] += mem
         cpu_h += cpu
         mem_h += mem
-        gpu_h += r["gpu"] * hours
+        gpu = r["gpu"] * hours
+        gpu_h += gpu
         project = r["project"] or "(none)"
-        cpu_proj[project] += cpu
-        mem_proj[project] += mem
+        names = {"project": project, "user": r["creator"] or "(none)", "type": r["type"] or "(none)"}
         if r["type"] == "application":  # an application is known by its name within its project
-            app = f"{r['name'] or '(unnamed)'} · {project}"
-            cpu_app[app] += cpu
-            mem_app[app] += mem
+            names["application"] = f"{r['name'] or '(unnamed)'} · {project}"
+        for b, name in names.items():
+            for m, v in (("cpu", cpu), ("memory", mem), ("gpu", gpu)):
+                hours_of[b][m][name] += v
         u = requested.setdefault(r["creator"] or "(none)", {"cpu": 0.0, "memory": 0.0, "workloads": 0})
         u["cpu"] += r["cpu"]
         u["memory"] += r["memory"]
@@ -141,10 +145,8 @@ def summarize(f: Filters, rows: list[dict[str, Any]], now: dt.datetime) -> dict[
         "memory_gb_hours": round(mem_h, 1),
         "gpu_hours": round(gpu_h, 1),
         "oom_killed": sum(1 for r in rows if r["oom"]),
-        "cpu_hours_by_app": nonzero_hours(cpu_app),
-        "memory_hours_by_app": nonzero_hours(mem_app),
-        "cpu_hours_by_project": nonzero_hours(cpu_proj),
-        "memory_hours_by_project": nonzero_hours(mem_proj),
+        # e.g. hours_by["project"]["gpu"]: GPU-hours per project, largest first, zeros left out
+        "hours_by": {b: {m: nonzero_hours(c) for m, c in per.items()} for b, per in hours_of.items()},
     }
 
 

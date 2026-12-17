@@ -135,7 +135,7 @@ function barChart(canvasId, labels, values, horizontal, seriesLabel = "Count", o
 
 // part-to-whole doughnut: <= 6 slices (the tail folds into "Other"), 2px surface gap between
 // slices, and an HTML legend that gives every slice's name, count and share in text
-function doughnutChart(canvasId, legendId, items, colorOf) {
+function doughnutChart(canvasId, legendId, items, colorOf, emptyText = "No data") {
   const MAX = 6;
   const sorted = [...items].sort((a, b) => b.count - a.count);
   let parts = sorted;
@@ -166,7 +166,7 @@ function doughnutChart(canvasId, legendId, items, colorOf) {
       el("span", { className: "json-num text-body-secondary legend-pct",
         text: total ? Math.round((x.count / total) * 100) + "%" : "–" })));
   });
-  if (!parts.length) legend.append(el("li", { className: "text-body-secondary", text: "No data" }));
+  if (!parts.length) legend.append(el("li", { className: "text-body-secondary", text: emptyText }));
 }
 
 // timeline from the API ({from, to, bucket, points}) as a bar chart; returns the range label

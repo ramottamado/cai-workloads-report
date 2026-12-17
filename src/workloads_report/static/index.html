@@ -172,17 +172,8 @@
       <div class="card h-100">
         <div class="card-header py-2 fw-semibold">CPU-hours per application</div>
         <div class="card-body">
-          <div class="chart-box chart-box-sm"><canvas id="chart-cpu-app" aria-label="CPU-hours per application" role="img"></canvas></div>
-          <ul id="legend-cpu-app" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
-        </div>
-      </div>
-    </div>
-    <div class="col-12 col-md-6 col-xl-3">
-      <div class="card h-100">
-        <div class="card-header py-2 fw-semibold">Memory GiB-hours per application</div>
-        <div class="card-body">
-          <div class="chart-box chart-box-sm"><canvas id="chart-mem-app" aria-label="Memory GiB-hours per application" role="img"></canvas></div>
-          <ul id="legend-mem-app" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+          <div class="chart-box chart-box-sm"><canvas id="chart-cpu-application" aria-label="CPU-hours per application" role="img"></canvas></div>
+          <ul id="legend-cpu-application" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
         </div>
       </div>
     </div>
@@ -197,10 +188,91 @@
     </div>
     <div class="col-12 col-md-6 col-xl-3">
       <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">CPU-hours per user</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-cpu-user" aria-label="CPU-hours per user" role="img"></canvas></div>
+          <ul id="legend-cpu-user" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">CPU-hours per workload type</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-cpu-type" aria-label="CPU-hours per workload type" role="img"></canvas></div>
+          <ul id="legend-cpu-type" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Memory GiB-hours per application</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-memory-application" aria-label="Memory GiB-hours per application" role="img"></canvas></div>
+          <ul id="legend-memory-application" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
         <div class="card-header py-2 fw-semibold">Memory GiB-hours per project</div>
         <div class="card-body">
-          <div class="chart-box chart-box-sm"><canvas id="chart-mem-project" aria-label="Memory GiB-hours per project" role="img"></canvas></div>
-          <ul id="legend-mem-project" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+          <div class="chart-box chart-box-sm"><canvas id="chart-memory-project" aria-label="Memory GiB-hours per project" role="img"></canvas></div>
+          <ul id="legend-memory-project" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Memory GiB-hours per user</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-memory-user" aria-label="Memory GiB-hours per user" role="img"></canvas></div>
+          <ul id="legend-memory-user" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">Memory GiB-hours per workload type</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-memory-type" aria-label="Memory GiB-hours per workload type" role="img"></canvas></div>
+          <ul id="legend-memory-type" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">GPU-hours per application</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-gpu-application" aria-label="GPU-hours per application" role="img"></canvas></div>
+          <ul id="legend-gpu-application" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">GPU-hours per project</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-gpu-project" aria-label="GPU-hours per project" role="img"></canvas></div>
+          <ul id="legend-gpu-project" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">GPU-hours per user</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-gpu-user" aria-label="GPU-hours per user" role="img"></canvas></div>
+          <ul id="legend-gpu-user" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <div class="card h-100">
+        <div class="card-header py-2 fw-semibold">GPU-hours per workload type</div>
+        <div class="card-body">
+          <div class="chart-box chart-box-sm"><canvas id="chart-gpu-type" aria-label="GPU-hours per workload type" role="img"></canvas></div>
+          <ul id="legend-gpu-type" class="list-unstyled small mb-0 mt-2 chart-legend"></ul>
         </div>
       </div>
     </div>

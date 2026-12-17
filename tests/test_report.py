@@ -86,13 +86,33 @@ def test_hours_and_requests_per_application_project_and_user():
         export_row(3, Project="Alpha", Creator="bo", CPU="4", Memory="16", Duration="0"),
     )
     s = summarize(Filters(), rows, NOW)
-    assert s["cpu_hours_by_app"] == [{"name": "app · Alpha", "count": 4.0}, {"name": "app · Beta", "count": 1.0}]
-    assert s["cpu_hours_by_project"] == [{"name": "Alpha", "count": 4.0}, {"name": "Beta", "count": 1.0}]  # zeros out
+    h = s["hours_by"]
+    assert h["application"]["cpu"] == [{"name": "app · Alpha", "count": 4.0}, {"name": "app · Beta", "count": 1.0}]
+    assert h["project"]["cpu"] == [{"name": "Alpha", "count": 4.0}, {"name": "Beta", "count": 1.0}]  # zeros out
+    assert h["project"]["memory"] == [{"name": "Alpha", "count": 16.0}, {"name": "Beta", "count": 2.0}]
+    assert h["user"]["cpu"] == [{"name": "ana", "count": 5.0}]  # bo's workload ran 0 s
+    assert h["type"]["memory"] == [{"name": "application", "count": 18.0}]
     assert s["requested_by_user"] == [
         {"name": "bo", "cpu": 4.0, "memory": 16.0, "workloads": 1},
         {"name": "ana", "cpu": 3.0, "memory": 10.0, "workloads": 2},
     ]
     assert s["users"] == 2 and s["total"] == 3
+
+
+def test_gpu_hours_per_application_project_user_and_type():
+    rows = stored(
+        export_row(1, **{"Pod Type": "application"}, Name="llm", Project="Alpha", GPU="1", Duration="7200"),
+        export_row(2, Project="Beta", Creator="bo", GPU="2", Duration="3600"),
+        export_row(3, Project="Beta", Creator="bo", GPU="0", Duration="3600"),
+    )
+    s = summarize(Filters(), rows, NOW)
+    gpu = {b: s["hours_by"][b]["gpu"] for b in ("application", "project", "user", "type")}
+    assert s["gpu_hours"] == 4.0
+    assert gpu["application"] == [{"name": "llm · Alpha", "count": 2.0}]
+    assert gpu["project"] == [{"name": "Alpha", "count": 2.0}, {"name": "Beta", "count": 2.0}]
+    assert gpu["user"] == [{"name": "ana", "count": 2.0}, {"name": "bo", "count": 2.0}]
+    assert gpu["type"] == [{"name": "application", "count": 2.0}, {"name": "session", "count": 2.0}]
+    assert summarize(Filters(), rows[2:], NOW)["hours_by"]["user"]["gpu"] == []  # no GPU time: nothing to chart
 
 
 def test_projects_are_told_apart_by_owner():

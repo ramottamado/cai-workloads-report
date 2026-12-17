@@ -251,10 +251,14 @@ function renderSummary(s) {
   doughnutChart("chart-status", "legend-status", s.by_status, statusHex);
   doughnutChart("chart-type", "legend-type", s.by_type, typeHex);
   renderStatusTable(s.by_status);
-  doughnutChart("chart-cpu-app", "legend-cpu-app", s.cpu_hours_by_app, rankHex);
-  doughnutChart("chart-mem-app", "legend-mem-app", s.memory_hours_by_app, rankHex);
-  doughnutChart("chart-cpu-project", "legend-cpu-project", s.cpu_hours_by_project, rankHex);
-  doughnutChart("chart-mem-project", "legend-mem-project", s.memory_hours_by_project, rankHex);
+  // 12 donuts: CPU-, memory and GPU-hours, each per application, project, user and workload type
+  const hoursBy = s.hours_by || {};
+  for (const m of ["cpu", "memory", "gpu"]) {
+    for (const b of ["application", "project", "user", "type"]) {
+      doughnutChart(`chart-${m}-${b}`, `legend-${m}-${b}`, (hoursBy[b] || {})[m] || [], b === "type" ? typeHex : rankHex,
+        m === "gpu" ? "No GPU-hours for these filters" : "No data");
+    }
+  }
   requestedChart(s);
   barChart("chart-users", s.top_users.map((x) => x.name), s.top_users.map((x) => x.count), true, "Workloads");
   barChart("chart-projects", s.top_projects.map((x) => x.name), s.top_projects.map((x) => x.count), true, "Workloads");
