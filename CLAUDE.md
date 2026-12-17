@@ -12,12 +12,16 @@ It started as the `/workloads` page of `/home/cdsw/user-events-monitoring` (the 
 
 ```bash
 uv sync                      # dev tools (pytest, pyright, black); no runtime dependencies (stdlib only)
-uv run pytest -q             # all tests (no CAI needed: tests/mock_usage.py fakes the API)
+uv run pytest -q             # all tests (no CAI needed: tests/mock_usage.py's FakeCai fakes the export, usage and projects)
 uv run pytest tests/test_cai.py::test_month_filter -q   # one test
 uv run pyright               # keep at 0 errors, 0 warnings
 uv run black .               # format (line length 120, in pyproject.toml)
-CAI_API_KEY=... CDSW_DOMAIN=... env -u CDSW_APP_PORT WR_PORT=8101 uv run workloads-report   # local run
+CAI_API_KEY=... CAI_API_V1_KEY=... CDSW_DOMAIN=... WR_CACHE_DB=/tmp/wr.sqlite3 env -u CDSW_APP_PORT WR_PORT=8101 uv run workloads-report   # local run
 ```
+
+A local run needs its own `WR_CACHE_DB`: the default is the deployed app's store (`.cache/` in this repo), and two processes must not write it.
+
+Tests: `test_cai.py` (API client, filters, paging, times), `test_store.py` (row mapping, filter rules, OOM marks, paging), `test_report.py` (calculations; full, incremental and fetch-all syncs; refresh; time zones, with an injected clock), `test_server.py` (routes).
 
 Env:
 - `CAI_API_KEY`: a dedicated **MLAdmin** API v2 key, a masked secret on the app. Never use the injected `CDSW_APIV2_KEY`, which belongs to the run-as account.
@@ -38,7 +42,7 @@ Since 2026-12-17 the report reads CAI into a local store and answers everything 
   - **No date range**, by the user's decision: `month=YYYY-MM` or all time. With no type (or `type=all`) every type is shown.
   - **The viewer's time zone** (the user's choice, 2026-12-17): every API call carries `tz`, the browser's IANA zone (`Intl…timeZone`), validated by `zone()` (zoneinfo; a bad name or a path is a 400). Months and the per-day timeline are cut in it (`local_midnight()`, UTC bounds in `where()`), and so is the month list. The store keeps UTC; the page shows times in local time (`fmtTime`, "Data as of 18:31 GMT+7"), with the UTC time in the cell's tooltip.
 - `src/workloads_report/store.py`: `WorkloadStore`, SQLite at `WR_CACHE_DB`.
-  - Tables: `workloads` (one row per workload: id, created_at, type, status, creator, owner, project, name, cpu, memory, gpu, duration, kernel, message, source `export`|`usage`), `oom` (ids the usage API marks `oom_killed`, kept apart so a row read again keeps its mark), `meta` (version, synced_at, failed_newest, all_projects, projects_at). The old answer-cache table `cache` is dropped on open.
+  - Tables: `workloads` (one row per workload: id, created_at, type, status, creator, owner, project, name, cpu, memory, gpu, duration, kernel, message, source `export`|`usage`), `oom` (ids the usage API marks `oom_killed`, kept apart so a row read again keeps its mark), `meta` (version, synced_at, fetched_all_at, failed_newest, all_projects, projects_at). The old answer-cache table `cache` is dropped on open.
   - `from_export()`: Pod Type `job-run` becomes `job` and `spark-executor` becomes `spark executor`. An empty Pod Type is a `job` when it has a Job Id (141 of 156 here, failed starts in 2026-09/10), else a `session`. `worker` and `spark executor` are their **own types**, by the user's choice: they are pods spawned by a session or job (each has a Parent Id), so they add to the counts.
   - `from_usage()` (models): the owner comes from `project_info.url` (`…/api/v1/projects/<owner>/<slug>`).
   - `where()`: the page's filters as SQL, matching as the usage API does: substrings ignoring case (ASCII `lower`) for type, status, project and name (the name filter also matches the project), and the **username exact and case-sensitive**.
@@ -70,7 +74,7 @@ Since 2026-12-17 the report reads CAI into a local store and answers everything 
   - Doughnuts were the user's choice; the dataviz skill prefers segmented bars. They show at most 6 slices, fold the rest into "Other", and have an HTML legend with values and shares.
 - Access control is CAI's only: `bypass_authentication: false` on a private project, so only project collaborators reach the app.
 
-## CAI API facts (checked live 2026-12-16)
+## CAI API facts (checked live 2026-12-16 and 17)
 
 - Usage results depend on the key: a non-admin key sees only its owner's workloads, and filtering on another `creator` gives 400 "no access".
 - The usage `search_filter` values name, project_name, status and workload_type match substrings, ignoring case. `creator` (the Username filter) matches **exactly and case-sensitively**.
@@ -81,20 +85,22 @@ Since 2026-12-17 the report reads CAI into a local store and answers everything 
 - **Site export (checked live 2026-12-17)**: `/api/v1/site/dashboards/export` needs an MLAdmin v1 key (a non-admin user's v1 key gets 403). It returns CSV with columns Id, Name, Creator, Team, Owner, Project (the name), Job Id, Kernel, Editor, Edition, Version, CPU, Memory, GPU, Created At, Duration (seconds), Status, Engine Image, Error Message, Deleted, Pod Type, Parent Id, Finished At. One call, no paging; without dates it returns everything (1,477 rows from 2026-08-29 in 0.3 s here). `start_min`/`start_max` bound Created At.
 - **Export vs usage, all time here (2026-12-17)**: the export has 1,477 workloads and usage 703, with 672 in both. In those 672 they agree (status 671, CPU and memory 671). Usage barely covers 2026-09/10 (7 against 532). The export also has more sessions, applications and job runs from November on, spark executors (22) and workers (7). Only usage has models (14). The export has no OOM flag: usage's 4 `oom_killed` are plain `failed` there. `{"workload_type": "model"}` returns exactly the models.
 - API v1 `/api/v1/projects/<owner>/<slug>/dashboards` (no longer used: the site export replaced ~50 of these calls per refresh) lists every session, application run and job run of a project with its `runtime` (`kernel`, `edition`, `description`); its `id`s are the usage records' `id`s. It needs the v1 key (the v2 Bearer key gets 401). The entries also hold a `share_token`, which the app never reads or passes on.
-- With the MLAdmin key (2026-12-16): 69 projects; about 690 workloads since 2026-09-07 from 10 users. Types: application, session, model, job. Statuses: stopped, failed, succeeded, timedout, running, unknown, pending, deployed, skipped. Workloads from September and October report no duration, so their hours show as 0.
+- This workspace's data (2026-12-17, store after a full sync): 71 projects, 69 with workloads; 1,492 workloads since 2026-08-29 from 25 users: session 616, application 587, job 245, spark executor 22, model 14, worker 7; 4 OOM kills; 2026-12 alone about 367. Statuses: stopped, failed, succeeded, timedout, running, unknown, pending, deployed, skipped. (The usage API alone had ~700 workloads from 10 users, with no duration for September and October.)
 
 ## Deploy (cai-apps skill)
 
 - `deploy/apps.json` (manifest; no secrets) and `deploy/app_launcher.py` (source only: `uv sync --frozen --no-dev --inexact`, then `uv run --frozen --no-sync workloads-report`, from `/home/cdsw/workloads-report`). The CAI project root is `/home/cdsw`, and this repo is a subfolder of it.
 - Secrets: `cai_apps.py set workloads-report CAI_API_KEY=@<chmod-600 file> CAI_API_V1_KEY=@<chmod-600 file> --restart`.
 - Run-as: a service account, the same as the sibling apps.
-- **State as of 2026-12-16:** app `workloads-report` is **running**, created from `deploy/apps.json` with `bypass_authentication: false`. `CAI_API_KEY` and `CAI_API_V1_KEY` were copied app-to-app from `event-monitor`, never printed (the v1 key is originally the CML Jobs Browser's `CML_API_V1_KEY`), and then removed from `event-monitor`. The SQLite cache file was moved here from `user-events-monitoring/.cache/`. Verified live: a signed-out `/` gets 302 to the CAI login; `/health` returns 200 with a Bearer token; it was served from the moved cache (0.02 s); languages come from workloads (69 projects, 50 with a language); `/workloads?…` redirects to `./?…`.
+- **State as of 2026-12-17:** app `workloads-report` is **running** commit `e295bcc`, created from `deploy/apps.json` with `bypass_authentication: false`. `CAI_API_KEY` and `CAI_API_V1_KEY` were copied app-to-app from `event-monitor` on 2026-12-16, never printed (the v1 key is originally the CML Jobs Browser's `CML_API_V1_KEY`), and then removed from `event-monitor`. Verified live after the restart: a signed-out `/` gets 302 to the CAI login; `/health` returns 200; the full sync took 2.4 s; a plain refresh right after is skipped; Fetch all right after answers 429; a bad `tz` gets 400; the projects card shows 71 with "31 with workloads in 2026-12".
 - Deploying a code change: save the files, then `cai_apps.py restart workloads-report`.
 - The first start after a deploy that changes `cai.py` or `store.py` runs a full sync: the page waits for it once.
 - Sibling projects `/home/cdsw/user-events-monitoring` (the events page) and `/home/cdsw/job-monitoring` follow the same conventions. job-monitoring's CLAUDE.md has the headless Chromium (Playwright) recipe used for UI checks.
+- UI checks against real data: run the app locally (port 8101, its own `WR_CACHE_DB` in the scratchpad) with the deployed app's two keys read from its settings (`GET /api/v2/projects/$CDSW_PROJECT_ID/applications`, `environment`) into the process environment only, never printed. Drive it with Playwright, using `timezone_id="Asia/Jakarta"` to check local times. Stop the server by its process afterwards.
 
 ## Git
 
 - Repo on `main`, no remote yet. Author and committer come from the session's `GIT_AUTHOR_*` / `GIT_COMMITTER_*` env vars.
+- This clone's `.git/info/exclude` keeps out `/export_only_*.csv` / `/usage_only_*.csv` (comparisons of the export with the usage API; they name users and projects, mode 600). Never commit them.
 - Every commit is SSH-signed, with the same repo-local setup as job-monitoring: `gpg.format ssh`, `commit.gpgsign true`, an ed25519 `user.signingkey` from the SSH agent, and `gpg.ssh.allowedSignersFile` = `~/.config/git/allowed_signers`.
 - The pre-commit hook `.githooks/pre-commit` runs `uv lock --check`, `uv run black --check .`, `uv run pyright` and `uv run pytest -q`, and blocks the commit if any fails. It checks the working tree, not only what is staged. Enable it per clone with `git config core.hooksPath .githooks` (already set in this clone).
