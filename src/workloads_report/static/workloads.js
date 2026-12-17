@@ -383,8 +383,9 @@ function filterScope() {
 
 function renderProjects(o) {
   const scope = filterScope();
-  $("k-projects").textContent = o.projects.toLocaleString();
-  $("k-projects-note").textContent = `with workloads ${scope} · ${o.all_projects.toLocaleString()} projects in CAI`;
+  // the projects in CAI (API v2), and as its subtitle those with workloads matching the filters
+  $("k-projects").textContent = o.all_projects.toLocaleString();
+  $("k-projects-note").textContent = `${o.projects.toLocaleString()} with workloads ${scope}`;
   // a project using several languages counts under each, so Totals is the number of distinct projects
   countTable($("language-table"), o.languages, o.with_runtime, "No runtimes found");
   const none = o.projects - o.with_runtime;
