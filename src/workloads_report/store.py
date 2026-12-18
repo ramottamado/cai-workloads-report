@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .cai import iso, num, parse_time
-from .filters import Filters, local_midnight, next_month
+from .filters import Filters, local_midnight
 
 MEMORY = ":memory:"
 # a workload in one of these may still change (status, duration), so a sync reads it again
@@ -118,7 +118,7 @@ def from_usage(rec: dict[str, Any]) -> dict[str, Any] | None:
 
 def where(f: Filters, *, month: bool = True, status: bool = True) -> tuple[str, list[Any]]:
     """f as an SQL condition, matching as the usage API does: substrings ignoring case (ASCII),
-    except the username. month/status False leave those filters out."""
+    except the username. month/status False leave the date range and status out."""
     sql: list[str] = []
     args: list[Any] = []
 
@@ -126,9 +126,13 @@ def where(f: Filters, *, month: bool = True, status: bool = True) -> tuple[str, 
         sql.append(f"instr(lower({column}), lower(?)) > 0")
         args.append(value)
 
-    if month and f.date_from and f.date_to:  # the month in the viewer's time zone, as UTC bounds
-        sql.append("created_at >= ? AND created_at < ?")
-        args += [iso(local_midnight(f.date_from, f.tz)), iso(local_midnight(next_month(f.date_to), f.tz))]
+    # the date range, its days in the viewer's time zone, as UTC bounds
+    if month and f.date_from:
+        sql.append("created_at >= ?")
+        args.append(iso(local_midnight(f.date_from, f.tz)))
+    if month and f.date_to:
+        sql.append("created_at < ?")
+        args.append(iso(local_midnight(f.date_to + dt.timedelta(days=1), f.tz)))
     if f.type:
         contains("type", f.type)
     if status and f.status:

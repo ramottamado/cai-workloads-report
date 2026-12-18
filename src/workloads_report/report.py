@@ -129,7 +129,7 @@ def summarize(f: Filters, rows: list[dict[str, Any]], now: dt.datetime) -> dict[
 
     by_user = sorted(requested.items(), key=lambda kv: (-(kv[1]["cpu"] + kv[1]["memory"]), kv[0]))
     return {
-        "all_time": f.date_from is None,
+        "all_time": f.date_from is None and f.date_to is None,
         "total": len(rows),
         "timeline": usage_timeline(f, dict(days), dict(cpu_days), dict(mem_days)),
         "by_status": count_by("status"),
@@ -153,8 +153,9 @@ def summarize(f: Filters, rows: list[dict[str, Any]], now: dt.datetime) -> dict[
 def usage_timeline(
     f: Filters, counts: dict[dt.date, int], cpu: dict[dt.date, float], mem: dict[dt.date, float]
 ) -> dict[str, Any]:
-    """Workloads, vCPU-hours and memory GiB-hours per month (all time) or per day (one month)."""
-    bucket = "month" if f.date_from is None else "day"
+    """Workloads, vCPU-hours and memory GiB-hours per month for all time, else per day (per month
+    for ranges over MAX_DAILY_BUCKETS days)."""
+    bucket = "month" if f.date_from is None and f.date_to is None else None
     t = timeline(f.date_from, f.date_to, counts, bucket)
     by_cpu = {p["period"]: p["count"] for p in timeline(f.date_from, f.date_to, cpu, bucket)["points"]}
     by_mem = {p["period"]: p["count"] for p in timeline(f.date_from, f.date_to, mem, bucket)["points"]}
@@ -409,7 +410,7 @@ class WorkloadsService:
         return self._answer(("summary", f), lambda: summarize(f, self.store.rows(f), self._now()))
 
     def allocated_now(self, f: Filters) -> dict[str, Any]:
-        """Resources held by workloads running now: the page's filters apart from month and status."""
+        """Resources held by workloads running now: the page's filters apart from the dates and status."""
 
         def compute() -> dict[str, Any]:
             rows = self.store.rows(f, month=False, status=False)

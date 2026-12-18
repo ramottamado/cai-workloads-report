@@ -73,6 +73,8 @@ def test_filters_match_as_the_usage_api_does():
     assert rows(s) == ["w1", "w2", "w3"]  # newest first
     assert rows(s, Filters(dt.date(2026, 12, 1), dt.date(2026, 12, 31))) == ["w1", "w2"]
     assert rows(s, Filters(dt.date(2026, 11, 1), dt.date(2026, 11, 30))) == ["w3"]
+    assert rows(s, Filters(date_from=dt.date(2026, 12, 1))) == ["w1", "w2"]  # open ends
+    assert rows(s, Filters(date_to=dt.date(2026, 11, 30))) == ["w3"]  # to is inclusive
     assert rows(s, Filters(status="fail")) == ["w2"]  # substring, ignoring case
     assert rows(s, Filters(type="JOB")) == ["w2"]
     assert rows(s, Filters(user="ana")) == ["w1", "w3"]  # exact and case-sensitive

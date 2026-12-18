@@ -3,7 +3,7 @@
 // Shared helpers are in common.js.
 "use strict";
 
-const FILTER_KEYS = ["month", "type", "status", "user", "project", "name"]; // no date range: month or all time
+const FILTER_KEYS = ["from", "to", "type", "status", "user", "project", "name"]; // from/to: days in TZ, either may be empty
 const DEFAULT_TYPE = "all"; // every workload type
 const state = { size: 50, page: 1, pages: 1, filters: new URLSearchParams(), measure: "count", summary: null };
 const MEASURES = { count: "Workloads", cpu_hours: "vCPU-hours", memory_gb_hours: "Memory GiB-hours" };
@@ -74,6 +74,49 @@ function syncUrl() {
 function writeSessionForm(p) {
   writeForm(p, FILTER_KEYS);
   if (!p.get("type")) $("f-type").value = DEFAULT_TYPE;
+  syncMonthPick();
+}
+
+// ---- dates: From/To, with the month dropdown as a shortcut that fills them ----------------------
+const MONTH_RE = /^\d{4}-\d{2}$/;
+const pad2 = (n) => String(n).padStart(2, "0");
+function monthBounds(month) {
+  const [y, m] = month.split("-").map(Number);
+  return [`${month}-01`, `${month}-${pad2(new Date(y, m, 0).getDate())}`];
+}
+
+// "2026-12" when from/to are exactly one whole month, else null
+function monthOf(from, to) {
+  if (!from || !to || from.slice(0, 7) !== to.slice(0, 7)) return null;
+  const [first, last] = monthBounds(from.slice(0, 7));
+  return from === first && to === last ? from.slice(0, 7) : null;
+}
+
+function setRange(from, to) {
+  $("f-from").value = from || "";
+  $("f-to").value = to || "";
+  syncMonthPick();
+}
+
+// the dropdown shows the month the dates span, "All months" when there are none, else "Custom range"
+function syncMonthPick() {
+  const from = $("f-from").value, to = $("f-to").value;
+  const sel = $("f-month");
+  const month = monthOf(from, to);
+  if (month) ensureOption(sel, month);
+  if (!month && (from || to)) ensureOption(sel, "custom", "Custom range");
+  sel.value = month || (from || to ? "custom" : "");
+}
+
+// "2026-12", "2026-12-01 → 2026-12-10", "since 2026-12-01", "until …", or null for all time
+function rangeText(p, since = "since ", until = "until ") {
+  const from = p.get("from"), to = p.get("to");
+  const month = monthOf(from, to);
+  if (month) return month;
+  if (from && to) return `${from} → ${to}`;
+  if (from) return since + from;
+  if (to) return until + to;
+  return null;
 }
 
 // ---- data --------------------------------------------------------------------------------------
@@ -147,6 +190,7 @@ async function loadOptions() {
     fill($("f-type"), o.types, "all", "All types");
     fill($("f-status"), o.statuses, "", "Any status");
     fill($("f-month"), o.months, "", "All months");
+    syncMonthPick();
   } catch { /* the dropdowns keep what they have; the table shows the real error */ }
 }
 
@@ -184,26 +228,31 @@ function renderRows(data) {
   $("next").disabled = data.page >= state.pages;
 }
 
-// monthly bars for all time (click one to drill into its days), daily bars for one month
+// monthly bars for all time or a long range (click one to drill into its days), else daily bars
 function renderTimeline() {
   const s = state.summary;
   if (!s) return;
   const t = s.timeline;
   const monthly = t.bucket === "month";
-  const month = state.filters.get("month");
+  const range = rangeText(state.filters);
   $("timeline-title").textContent = `${MEASURES[state.measure]} per ${monthly ? "month" : "day"}`;
-  $("range-label").textContent = month ? month : (t.from ? `all months (${t.from.slice(0, 7)} → ${t.to.slice(0, 7)})` : "no workloads");
-  $("all-months").hidden = !month;
+  $("range-label").textContent = range ? range : (t.from ? `all months (${t.from.slice(0, 7)} → ${t.to.slice(0, 7)})` : "no workloads");
+  $("all-months").hidden = !range;
   $("drill-hint").hidden = !monthly || !t.points.length;
-  const labels = t.points.map((p) => (monthly ? p.period : p.period.slice(8)));
+  const longDays = !monthly && t.points.length && t.from.slice(0, 7) !== t.to.slice(0, 7);
+  const labels = t.points.map((p) => (monthly ? p.period : longDays ? p.period.slice(5) : p.period.slice(8)));
   const values = t.points.map((p) => p[state.measure]);
   barChart("chart-days", labels, values, false, MEASURES[state.measure],
     monthly ? (i) => drillInto(t.points[i].period) : null);
 }
 
+// a month's days, kept inside the range the dates already give
 function drillInto(month) {
-  ensureOption($("f-month"), month);
-  $("f-month").value = month;
+  let [from, to] = monthBounds(month);
+  const f = state.filters.get("from"), t = state.filters.get("to");
+  if (f && f > from) from = f;
+  if (t && t < to) to = t;
+  setRange(from, to);
   loadAll();
 }
 
@@ -281,7 +330,7 @@ function renderStatusTable(byStatus) {
 }
 
 function renderAllocated(a) {
-  $("alloc-label").textContent = `Running now (whatever the month): ${a.running.toLocaleString()} workloads hold ` +
+  $("alloc-label").textContent = `Running now (whatever the dates): ${a.running.toLocaleString()} workloads hold ` +
     `${fmtNum(a.cpu, 2)} vCPU and ${fmtNum(a.memory, 2)} GiB across ${a.users.toLocaleString()} users.`;
 }
 
@@ -377,12 +426,13 @@ function compact(v) {
   return v.toLocaleString(undefined, { maximumFractionDigits: 1 });
 }
 
-// "in 2026-12" or "ever", and whether other filters narrow it
+// "in 2026-12", "since 2026-12-01" or "ever", and whether other filters narrow it
 function filterScope() {
   const p = new URLSearchParams(state.filters);
-  const month = p.get("month");
-  const others = [...p.entries()].some(([k, v]) => k !== "month" && v && !(k === "type" && v === "all"));
-  return (month ? "in " + month : "ever") + (others ? " (filtered)" : "");
+  const range = rangeText(p);
+  const scope = !range ? "ever" : MONTH_RE.test(range) ? "in " + range : (p.get("from") && p.get("to") ? "in " : "") + range;
+  const others = [...p.entries()].some(([k, v]) => k !== "from" && k !== "to" && v && !(k === "type" && v === "all"));
+  return scope + (others ? " (filtered)" : "");
 }
 
 function renderProjects(o) {
@@ -401,17 +451,27 @@ function renderProjects(o) {
 // ---- wiring ------------------------------------------------------------------------------------
 async function init() {
   const p = new URLSearchParams(location.search);
-  for (const id of ["month-label", "started-label"]) $(id).title = `In your time zone, ${TZ}`;
+  for (const id of ["month-label", "from-label", "to-label", "started-label"]) $(id).title = `In your time zone, ${TZ}`;
   $("month-label").textContent = `Month (${TZ})`;
+  if (MONTH_RE.test(p.get("month") || "") && !p.get("from") && !p.get("to")) { // an old ?month= link
+    const [from, to] = monthBounds(p.get("month"));
+    p.delete("month"); p.set("from", from); p.set("to", to);
+  }
   writeSessionForm(p);
   const size = parseInt(p.get("size"), 10);
   if (PAGE_SIZES.includes(size)) state.size = size;
   $("size").value = String(state.size);
 
-  $("f-month").addEventListener("change", () => loadAll());
+  $("f-month").addEventListener("change", () => {
+    const m = $("f-month").value;
+    if (m === "custom") return; // nothing to fill: the dates are already set
+    setRange(...(m ? monthBounds(m) : ["", ""]));
+    loadAll();
+  });
+  for (const id of ["f-from", "f-to"]) $(id).addEventListener("change", syncMonthPick); // Apply loads them
   $("refresh").addEventListener("click", () => refreshData(false));
   $("fetch-all").addEventListener("click", () => refreshData(true));
-  $("all-months").addEventListener("click", () => { $("f-month").value = ""; loadAll(); });
+  $("all-months").addEventListener("click", () => { setRange("", ""); loadAll(); });
   for (const r of document.querySelectorAll("input[name=measure]")) {
     r.addEventListener("change", () => { state.measure = r.value; renderTimeline(); });
   }

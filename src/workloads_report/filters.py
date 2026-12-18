@@ -19,12 +19,12 @@ class FilterError(ValueError):
 
 @dataclass(frozen=True)
 class Filters:
-    """No date range, by the user's decision: one month or all time. Months and days are the
-    viewer's (tz, an IANA zone the browser sends; the store keeps UTC). Text filters match as the
+    """A date range (from, to, either end open) or a month, else all time. Days are the viewer's
+    (tz, an IANA zone the browser sends; the store keeps UTC). Text filters match as the
     CAI usage API does: substrings ignoring case, except the username, which is exact."""
 
-    date_from: dt.date | None = None  # None: all time; otherwise the month's first day
-    date_to: dt.date | None = None  # inclusive: the month's last day
+    date_from: dt.date | None = None  # None: from the start
+    date_to: dt.date | None = None  # inclusive; None: up to now
     type: str | None = None  # None: every type
     status: str | None = None
     user: str | None = None  # creator username, exact and case-sensitive
@@ -70,6 +70,30 @@ def parse_month(value: str | None) -> tuple[dt.date | None, dt.date | None]:
     return first, next_month(first) - dt.timedelta(days=1)
 
 
+def parse_day(value: str | None, key: str) -> dt.date | None:
+    """from=/to=YYYY-MM-DD, a day in the viewer's time zone; None when missing."""
+    if not value:
+        return None
+    try:
+        if len(value) == 10:  # strptime alone would take 2026-1-1
+            return dt.datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        pass
+    raise FilterError(f"{key} must be YYYY-MM-DD")
+
+
+def parse_range(qs: dict[str, list[str]]) -> tuple[dt.date | None, dt.date | None]:
+    """from/to (either may be left out), or month=YYYY-MM, or all time."""
+    date_from, date_to = parse_day(one(qs, "from"), "from"), parse_day(one(qs, "to"), "to")
+    if one(qs, "month"):
+        if date_from or date_to:
+            raise FilterError("give either month or from/to, not both")
+        return parse_month(one(qs, "month"))
+    if date_from and date_to and date_from > date_to:
+        raise FilterError("from must not be after to")
+    return date_from, date_to
+
+
 def next_month(d: dt.date) -> dt.date:
     """The first day of the month after d's."""
     return dt.date(d.year + 1, 1, 1) if d.month == 12 else dt.date(d.year, d.month + 1, 1)
@@ -87,8 +111,8 @@ def month_list(oldest: dt.date | None, today: dt.date) -> list[str]:
 
 
 def parse_filters(qs: dict[str, list[str]]) -> Filters:
-    """The page's filters: month (or all time), type (default every type) and the rest."""
-    date_from, date_to = parse_month(one(qs, "month"))
+    """The page's filters: a date range or month (or all time), type (default every type) and the rest."""
+    date_from, date_to = parse_range(qs)
     wtype = one(qs, "type")
     return Filters(
         date_from=date_from,

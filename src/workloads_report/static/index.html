@@ -52,7 +52,15 @@
         </div>
         <div class="col-6 col-md-3 col-xl-2">
           <label class="form-label small mb-0" for="f-month" id="month-label">Month</label>
-          <select id="f-month" name="month" class="form-select form-select-sm"><option value="">All months</option></select>
+          <select id="f-month" class="form-select form-select-sm" title="Fills From and To with a whole month"><option value="">All months</option></select>
+        </div>
+        <div class="col-6 col-md-3 col-xl-auto">
+          <label class="form-label small mb-0" for="f-from" id="from-label">From</label>
+          <input id="f-from" name="from" type="date" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3 col-xl-auto">
+          <label class="form-label small mb-0" for="f-to" id="to-label">To</label>
+          <input id="f-to" name="to" type="date" class="form-control form-control-sm" title="Inclusive">
         </div>
         <div class="col-6 col-md-3 col-xl-auto d-flex gap-2">
           <button type="submit" class="btn btn-primary btn-sm flex-fill">Apply</button>
@@ -124,7 +132,7 @@
         <div class="card-header py-2 d-flex align-items-center gap-2 flex-wrap">
           <span class="fw-semibold" id="timeline-title">Workloads per month</span>
           <span class="small text-body-secondary" id="range-label"></span>
-          <button type="button" class="btn btn-link btn-sm p-0" id="all-months" hidden>&lsaquo; All months</button>
+          <button type="button" class="btn btn-link btn-sm p-0" id="all-months" hidden>&lsaquo; All time</button>
           <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Measure">
             <input type="radio" class="btn-check" name="measure" id="m-count" value="count" checked>
             <label class="btn btn-outline-secondary" for="m-count">Workloads</label>

@@ -72,6 +72,12 @@ def test_timeline_monthly_for_all_time_and_daily_for_a_month():
     d = summarize(DECEMBER, rows[1:], NOW)["timeline"]
     assert d["bucket"] == "day" and len(d["points"]) == 31
     assert d["points"][1] == {"period": "2026-12-02", "count": 2, "cpu_hours": 3.0, "memory_gb_hours": 5.0}
+    r = summarize(Filters(dt.date(2026, 11, 29), dt.date(2026, 12, 3)), rows, NOW)["timeline"]
+    assert r["bucket"] == "day" and [p["period"] for p in r["points"]][0::4] == ["2026-11-29", "2026-12-03"]
+    long = summarize(Filters(dt.date(2026, 6, 1), dt.date(2026, 12, 31)), rows, NOW)["timeline"]
+    assert long["bucket"] == "month" and len(long["points"]) == 7  # over MAX_DAILY_BUCKETS days
+    since = summarize(Filters(date_from=dt.date(2026, 12, 1)), rows, NOW)
+    assert not since["all_time"] and since["timeline"]["bucket"] == "day" and since["total"] == 3
 
 
 def test_running_workload_counts_until_now():

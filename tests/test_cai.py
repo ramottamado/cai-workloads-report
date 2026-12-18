@@ -20,7 +20,7 @@ def fake():
 
 def test_parse_filters_defaults_to_all_types_all_time():
     assert parse_filters({}) == Filters()
-    assert parse_filters({"type": ["all"], "from": ["2026-12-01"]}) == Filters()  # no date range
+    assert parse_filters({"type": ["all"]}) == Filters()
     g = parse_filters({"type": ["job"], "status": ["failed"], "user": ["bo"], "project": ["Be"], "name": ["x"]})
     assert (g.type, g.status, g.user, g.project, g.name) == ("job", "failed", "bo", "Be", "x")
 
@@ -35,6 +35,23 @@ def test_month_filter():
     assert month_list(dt.date(2026, 9, 7), TODAY) == ["2026-12", "2026-11", "2026-10", "2026-09"]
     assert month_list(dt.date(2025, 12, 31), dt.date(2026, 1, 5)) == ["2026-01", "2025-12"]
     assert month_list(None, TODAY) == ["2026-12"]
+
+
+def test_date_range_filter():
+    d = dt.date
+    assert parse_filters({"from": ["2026-12-01"], "to": ["2026-12-10"]}) == Filters(d(2026, 12, 1), d(2026, 12, 10))
+    assert parse_filters({"from": ["2026-12-01"]}) == Filters(date_from=d(2026, 12, 1))  # either end may be open
+    assert parse_filters({"to": ["2026-12-10"]}) == Filters(date_to=d(2026, 12, 10))
+    assert parse_filters({"from": ["2026-12-05"], "to": ["2026-12-05"]}).date_to == d(2026, 12, 5)  # one day
+    for bad in (
+        {"from": ["2026-12-1"]},
+        {"to": ["12/01/2026"]},
+        {"from": ["2026-02-30"]},
+        {"from": ["2026-12-10"], "to": ["2026-12-01"]},  # backwards
+        {"month": ["2026-12"], "from": ["2026-12-01"]},  # both
+    ):
+        with pytest.raises(FilterError):
+            parse_filters(bad)
 
 
 def test_paging():

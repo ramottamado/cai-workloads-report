@@ -103,6 +103,9 @@ def test_workloads_routes(server):
     }
     assert json.loads(get(server + "/api/workloads/projects")[1])["projects"] == 1
     assert json.loads(get(server + "/api/workloads/projects?month=2026-01")[1])["projects"] == 0
+    assert json.loads(get(server + "/api/workloads/projects?to=2026-01-31")[1])["projects"] == 0
+    status, body = get(server + "/api/workloads/summary?from=2026-12-10&to=2026-12-01")
+    assert status == 400 and "after" in json.loads(body)["error"]
     status, body = get(server + "/api/workloads?size=7")
     assert status == 400 and "size" in json.loads(body)["error"]
     status, body = get(server + "/api/workloads/summary?tz=../../etc/passwd")
