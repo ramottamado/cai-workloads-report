@@ -91,6 +91,7 @@ Since 2026-12-17 the report reads CAI into a local store and answers everything 
 
 ## Deploy (cai-apps skill)
 
+- The skill's scripts are vendored in `scripts/cai-apps/` (version 0.8.0, MIT, with one local fix for an empty `requirements.txt`; see its README): `uv run --script scripts/cai-apps/cai_apps.py <command>`. black and pyright skip that folder. Update it by copying the skill's `scripts/*.py` over it, keeping the local fix.
 - `deploy/apps.json` (manifest; no secrets) and `deploy/app_launcher.py` (source only: `uv sync --frozen --no-dev --inexact`, then `uv run --frozen --no-sync workloads-report`, from `/home/cdsw/workloads-report`). The CAI project root is `/home/cdsw`, and this repo is a subfolder of it.
 - Secrets: `cai_apps.py set workloads-report CAI_API_KEY=@<chmod-600 file> CAI_API_V1_KEY=@<chmod-600 file> --restart`.
 - Run-as: a service account, the same as the sibling apps.

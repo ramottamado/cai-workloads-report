@@ -37,3 +37,4 @@ extraPaths = ["src", "tests"]
 [tool.black]
 line-length = 120  # the code's existing width
 target-version = ["py312"]
+extend-exclude = "^/scripts/cai-apps/"  # vendored cai-apps scripts, kept close to upstream
