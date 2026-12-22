@@ -103,6 +103,6 @@ uv run --script scripts/cai-apps/cai_apps.py deploy . --package-only <empty dir>
 ```
 
 - **What it asks for:** the target project and the run-as user. It prompts for both keys without echoing them.
-- **The record:** it records the answers (never the key values) in `deploy/apps.manual.json`. Commit that file after each deploy, so the next redeploy reuses the answers.
+- **The record:** it records the answers (never the key values) in `deploy/apps.manual.json`, which git ignores, and the next redeploy reuses them. Keep that file in your clone.
 - **Where to deploy:** use a project of its own, because every member of a project can read its apps' variables, including the keys. Run the app as an account that no other app uses.
 - **After a deploy:** the first start after a change to `cai.py` or `store.py` runs a full sync, so the page waits for it once.

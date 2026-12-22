@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SKIP_MARKER = "pii-ok"
-SKIP_PATHS = ("uv.lock", "src/workloads_report/static/vendor/", "deploy/apps.manual.json")
+SKIP_PATHS = ("uv.lock", "src/workloads_report/static/vendor/")
 ALLOWED_NETS = tuple(
     ipaddress.ip_network(n) for n in ("127.0.0.0/8", "0.0.0.0/32", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
 )

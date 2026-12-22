@@ -5,3 +5,5 @@ backup*.json
 .pytest_cache/
 dist/
 .cache/
+# the record of the last deploy (cai_apps.py deploy): names the target project and run-as account
+deploy/apps.manual.json
