@@ -27,7 +27,7 @@ testpaths = ["tests"]
 pythonpath = ["src", "tests"]
 
 [tool.pyright]
-include = ["src", "tests", "deploy"]
+include = ["src", "tests", "deploy", "scripts/check_pii.py"]
 pythonVersion = "3.12"
 typeCheckingMode = "standard"
 venvPath = "."

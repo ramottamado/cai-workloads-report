@@ -5,6 +5,8 @@ set -e
 cd "$(git rev-parse --show-toplevel)"
 uv=$(command -v uv || echo "$HOME/.local/bin/uv")
 
+echo "pre-commit: personal data in staged lines"
+"$uv" run --quiet python scripts/check_pii.py
 echo "pre-commit: uv lock --check"
 "$uv" lock --check --quiet
 echo "pre-commit: black --check"
