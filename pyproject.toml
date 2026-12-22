@@ -1,7 +1,7 @@
 [project]
 name = "workloads-report"
 version = "0.1.0"
-description = "CAI web report of Cloudera AI sessions, jobs, applications and models (CAI API v2 usage, v1 runtimes)"
+description = "Read-only web report of every Cloudera AI workload, from the CAI API (v1 site export, v2 usage for models)"
 requires-python = ">=3.12"
 dependencies = []
 
